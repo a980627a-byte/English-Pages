@@ -396,7 +396,7 @@ async function runExtraction() {
       r.readAsDataURL(compressedBlob);
     });
     const promptText = `你是台灣高中英文學測名師。請只擷取圖片中畫線、圈選、打星或寫了中文的英文單字或片語，回傳 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":"","error_reason":""}]}。規則：1. red/handwritten 中文整理後放 meaning_zh，handwritten_note 補充該注意的地方；2. word_family、confusable_words、synonyms 依「英文 詞性 中文」順序；3. collocations 依「英文搭配詞 中文」順序。只回傳純 JSON。`;
-    const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
