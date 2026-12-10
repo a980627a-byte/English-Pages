@@ -419,7 +419,7 @@ async function runExtraction() {
 6. 若圖片中完全沒有手寫標記或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":"","error_reason":""}]}`;
-    const candidateModels = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon"];
+    const candidateModels = ["gemini-3.5-flash-lite"];
     let gData = null;
     let lastErr = "Gemini API 呼叫失敗";
     for (const modelName of candidateModels) {
