@@ -396,8 +396,23 @@ async function callGeminiFromBrowser(dataUrl, sourceTag, customHint, apiKey) {
       throw new Error(`API 錯誤 (${res.status})：${errText}`);
     }
     const data = await res.json();
-    const outText = data.output_text || data.outputs?.[data.outputs.length - 1]?.text || "{}";
-    return JSON.parse(outText);
+    let outText = data.output_text || "";
+    if (!outText && Array.isArray(data.steps)) {
+      for (let i = data.steps.length - 1; i >= 0; i--) {
+        const step = data.steps[i];
+        if (step.type === "model_output" && Array.isArray(step.content)) {
+          const texts = step.content.filter((c) => c.type === "text" && c.text).map((c) => c.text);
+          if (texts.length) {
+            outText = texts.join("");
+            break;
+          }
+        }
+      }
+    }
+    if (!outText && Array.isArray(data.outputs)) {
+      outText = data.outputs[data.outputs.length - 1]?.text || "";
+    }
+    return JSON.parse(outText || "{}");
   }
   throw lastErr || new Error("AI 暫時無法回應");
 }
