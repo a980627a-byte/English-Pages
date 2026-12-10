@@ -8,6 +8,11 @@ window.VocabStore = (() => {
     currentKey = `gsat_vocab_cards_${safe}`;
     notesKey = `gsat_vocab_notes_${safe}`;
     todayKey = `gsat_vocab_today_${safe}`;
+    try {
+      localStorage.removeItem(notesKey);
+    } catch {
+      // ignore
+    }
   }
 
   function getCards() {
