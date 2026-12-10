@@ -269,10 +269,19 @@ window.submitCardRating = async (rating) => {
   renderReviewStage();
 };
 
-window.openCurrentNoteModal = () => {
+window.openCurrentNoteModal = async () => {
   const card = state.cards[state.currentIndex];
   if (!card || !card.notes || !card.notes.length) return;
-  const note = card.notes[0];
+  const ref = card.notes[0];
+  let note = ref;
+  if (!note.image_url) {
+    const allNotes = await VocabStore.getNotes();
+    note = allNotes.find((x) => Number(x.id) === Number(ref.id)) || ref;
+  }
+  if (!note.image_url) {
+    showToast("找不到對應的訂正原圖");
+    return;
+  }
   $("noteModalTitle").textContent = `${card.term} — 訂正原圖`;
   $("noteModalImg").src = note.image_url;
   $("noteModalMeta").textContent = `來源：${note.source_tag || "未分類"}`;

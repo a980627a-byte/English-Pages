@@ -706,9 +706,13 @@ window.speakCardFromLibrary = (id) => {
   if (c) speakEnglish(c.term);
 };
 
-window.openLibraryNoteModal = (id) => {
+window.openLibraryNoteModal = async (id) => {
   const c = state.libraryCardsMap.get(id);
-  if (c && c.notes) showNotesModal(c.term, c.notes);
+  if (!c || !c.notes || !c.notes.length) return;
+  const allNotes = await VocabStore.getNotes();
+  const resolved = c.notes.map((n) => allNotes.find((x) => Number(x.id) === Number(n.id)) || n).filter((n) => n.image_url);
+  if (resolved.length) showNotesModal(c.term, resolved);
+  else showToast("找不到對應的訂正原圖");
 };
 
 window.deleteLibraryCard = async (id) => {
