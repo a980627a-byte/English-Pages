@@ -396,16 +396,26 @@ async function runExtraction() {
       r.readAsDataURL(compressedBlob);
     });
     const promptText = `你是台灣高中英文學測名師。請只擷取圖片中畫線、圈選、打星或寫了中文的英文單字或片語，回傳 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":"","error_reason":""}]}。規則：1. red/handwritten 中文整理後放 meaning_zh，handwritten_note 補充該注意的地方；2. word_family、confusable_words、synonyms 依「英文 詞性 中文」順序；3. collocations 依「英文搭配詞 中文」順序。只回傳純 JSON。`;
-    const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: promptText }, { inline_data: { mime_type: "image/jpeg", data: base64Img } }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
-    });
-    const gData = await gRes.json();
-    if (!gRes.ok) throw new Error(gData.error?.message || "Gemini API 呼叫失敗");
+    const candidateModels = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-4-neon"];
+    let gData = null;
+    let lastErr = "Gemini API 呼叫失敗";
+    for (const modelName of candidateModels) {
+      const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }, { inline_data: { mime_type: "image/jpeg", data: base64Img } }] }],
+          generationConfig: { responseMimeType: "application/json" },
+        }),
+      });
+      const body = await gRes.json();
+      if (gRes.ok) {
+        gData = body;
+        break;
+      }
+      lastErr = body.error?.message || `HTTP ${gRes.status}`;
+    }
+    if (!gData) throw new Error(lastErr);
     const rawText = gData.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
     const data = JSON.parse(rawText);
     data.extractor_mode = "gemini";
