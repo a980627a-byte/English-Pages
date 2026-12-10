@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d3557" />
+  <title>學測英文訂正本</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar no-print">
+      <div class="brand">
+        <div class="brand-mark">英</div>
+        <div>
+          <h1>學測英文訂正本</h1>
+          <p class="subtitle">手寫筆記擷取 ・ 大考分級策略 ・ 間隔重複</p>
+        </div>
+      </div>
+      <div class="header-actions" style="display:flex;gap:8px;">
+        <button id="openSettingsBtn" class="btn btn-outline btn-sm" type="button">設定與備份</button>
+      </div>
+    </header>
+
+    <section class="stats-strip no-print" aria-label="學習統計">
+      <div class="stat-card">
+        <span class="stat-label">今日待複習</span>
+        <strong id="statDue" class="stat-value ink-navy">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">收錄單字</span>
+        <strong id="statTotal" class="stat-value">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">高頻錯題</span>
+        <strong id="statHard" class="stat-value ink-red">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">今日已背</span>
+        <strong id="statToday" class="stat-value ink-green">0</strong>
+      </div>
+    </section>
+
+    <nav class="nav-tabs no-print" aria-label="主要功能">
+      <button class="nav-btn active" data-tab="capture" type="button">拍照訂正</button>
+      <button class="nav-btn" data-tab="review" type="button">複習字卡 <span id="reviewBadgeCount" class="mini-badge">0</span></button>
+      <button class="nav-btn" data-tab="library" type="button">單字庫</button>
+      <button class="nav-btn" data-tab="analytics" type="button">弱點與急救單</button>
+      <button class="nav-btn" data-tab="notes" type="button">原圖與設定</button>
+    </nav>
+
+    <main class="main-content">
+      <!-- TAB 1: CAPTURE -->
+      <section id="tab-capture" class="tab-panel active">
+        <div class="capture-grid">
+          <div class="card panel">
+            <h2>1. 拍下訂正筆記</h2>
+            <p class="hint">拍攝畫線、圈選或寫了中文的考卷筆記，系統會只抓你標記的單字片語，並依大考中心 Level 1–6 自動區分拼寫或閱讀策略。</p>
+
+            <div class="upload-actions">
+              <label class="btn btn-primary btn-lg upload-label">
+                開啟相機拍照
+                <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden />
+              </label>
+              <label class="btn btn-outline btn-lg upload-label">
+                選取相簿圖片
+                <input id="fileInput" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+
+            <div id="previewBox" class="preview-box hidden">
+              <img id="previewImg" alt="訂正照片預覽" />
+              <div id="imageMeta" class="image-meta"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="sourceTagInput">考卷來源</label>
+              <div class="quick-tags">
+                <button type="button" class="tag-chip active" data-tag="歷屆學測">歷屆學測</button>
+                <button type="button" class="tag-chip" data-tag="北模/全模">北模/全模</button>
+                <button type="button" class="tag-chip" data-tag="單字/雜誌">單字/雜誌</button>
+                <button type="button" class="tag-chip" data-tag="段考錯題">段考錯題</button>
+              </div>
+              <input id="sourceTagInput" type="text" value="歷屆學測" placeholder="例如：113學測、北模二" />
+            </div>
+
+            <div class="form-group">
+              <label for="customHintInput">筆記條件備註（選填）</label>
+              <input id="customHintInput" type="text" placeholder="例如：只抓紅筆圈起來的字、保留旁邊同義字" />
+            </div>
+
+            <button id="extractBtn" class="btn btn-primary btn-block" type="button" disabled>
+              開始辨識單字與考點
+            </button>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-header-row">
+              <h2>2. 核對考點與錯因</h2>
+              <button id="addManualItemBtn" class="btn btn-sm btn-outline" type="button">+ 手動新增</button>
+            </div>
+            <p id="extractSummary" class="hint">辨識完成後，請檢查單字並順手點選這次寫錯的原因，再存進單字庫。</p>
+
+            <div id="extractedList" class="extracted-list">
+              <div class="empty-state">
+                <p>尚未讀取訂正照片</p>
+                <span>左側上傳照片後，結果會整理在這裡</span>
+              </div>
+            </div>
+
+            <div id="saveBar" class="save-bar hidden">
+              <span id="selectedCountText">已選 0 個單字</span>
+              <button id="saveBatchBtn" class="btn btn-primary" type="button">存入單字庫</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: REVIEW -->
+      <section id="tab-review" class="tab-panel">
+        <div class="review-toolbar card">
+          <strong style="font-size:0.92rem;">間隔重複字卡複習</strong>
+          <div class="filter-inline">
+            <select id="reviewTagFilter" aria-label="依標籤篩選複習">
+              <option value="">全部來源</option>
+            </select>
+            <button id="reloadDueBtn" class="btn btn-sm btn-outline" type="button">重整題庫</button>
+          </div>
+        </div>
+
+        <div id="reviewStage" class="review-stage"></div>
+      </section>
+
+      <!-- TAB 3: LIBRARY -->
+      <section id="tab-library" class="tab-panel">
+        <div class="card library-toolbar">
+          <input id="searchInput" type="search" placeholder="搜尋單字、中文意思、熟詞僻義、易混淆字或例句..." />
+          <div class="library-filters">
+            <div class="chip-group">
+              <button class="filter-chip active" data-filter="all" type="button">全部</button>
+              <button class="filter-chip" data-filter="due" type="button">待複習</button>
+              <button class="filter-chip" data-filter="hard" type="button">高頻錯題</button>
+              <button class="filter-chip" data-filter="essay" type="button">作文可用</button>
+            </div>
+            <div class="select-group">
+              <select id="libraryErrorFilter" aria-label="錯因篩選">
+                <option value="">全部錯因</option>
+                <option value="單字完全不認識">單字完全不認識</option>
+                <option value="背過但忘記意思">背過但忘記意思</option>
+                <option value="介系詞片語背錯">介系詞片語背錯</option>
+                <option value="看錯詞性">看錯詞性</option>
+                <option value="長難句結構看不懂">長難句結構看不懂</option>
+              </select>
+              <select id="libraryTagFilter" aria-label="來源標籤篩選">
+                <option value="">全部來源</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div id="libraryList" class="library-list"></div>
+      </section>
+
+      <!-- TAB 4: WEAKNESS ANALYTICS & EXAM CHEAT SHEET -->
+      <section id="tab-analytics" class="tab-panel">
+        <div class="analytics-grid no-print">
+          <div class="card panel">
+            <div class="panel-header-row">
+              <h2>弱點診斷與錯因統計</h2>
+              <button id="refreshAnalyticsBtn" class="btn btn-sm btn-outline" type="button">更新統計</button>
+            </div>
+            <div id="weaknessInsight" class="insight-banner">載入診斷中...</div>
+            <div id="errorBreakdownBars" class="breakdown-list"></div>
+            <h3 class="sub-heading">大考中心詞彙分級分布</h3>
+            <div id="levelPills" class="quick-tags"></div>
+          </div>
+
+          <div class="card panel">
+            <h2>高頻頑固錯題</h2>
+            <p class="hint">依「忘記次數 + 重複標記次數」排序，集中處理最常失分的字。</p>
+            <div id="stubbornList" class="stubborn-list"></div>
+          </div>
+        </div>
+
+        <div class="card panel cheat-sheet-card">
+          <div class="panel-header-row no-print">
+            <div>
+              <h2>考前 30 分鐘急救精華單（Top 30）</h2>
+              <p class="hint" style="margin-bottom:0;">濃縮忘記次數最多與重複標記的前 30 個單字片語，進考場前快速掃過。</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="generateCheatSheetBtn" class="btn btn-outline btn-sm" type="button">重新整理</button>
+              <button id="printCheatSheetBtn" class="btn btn-primary btn-sm" type="button">列印 / 存成 A4</button>
+            </div>
+          </div>
+          <div class="print-only-header">
+            <h2>學測英文考前 30 分鐘急救精華單（Top 30）</h2>
+            <p id="cheatSheetMeta"></p>
+          </div>
+          <div id="cheatSheetGrid" class="cheat-sheet-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: NOTES & SETTINGS -->
+      <section id="tab-notes" class="tab-panel">
+        <div class="analytics-grid">
+          <div class="card panel">
+            <h2>AI 辨識金鑰設定（僅存於此裝置）</h2>
+            <p class="hint">未設定金鑰時會使用 Demo 模擬辨識；填入你自己的 Gemini API Key 即可直接拍照辨識手寫筆記（金鑰只存在瀏覽器本機，不會上傳至 GitHub）。</p>
+            <div class="form-group">
+              <label for="staticApiKeyInput">Gemini API Key</label>
+              <input id="staticApiKeyInput" type="password" placeholder="貼上你的金鑰" autocomplete="off" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="saveApiKeyBtn" class="btn btn-primary btn-sm" type="button">儲存金鑰</button>
+              <button id="clearApiKeyBtn" class="btn btn-outline btn-sm" type="button">清除（切回 Demo）</button>
+            </div>
+            <p id="apiKeyStatusText" class="hint" style="margin-top:8px;margin-bottom:0;"></p>
+          </div>
+
+          <div class="card panel">
+            <h2>資料匯出與匯入備份</h2>
+            <p class="hint">純靜態版資料存在目前瀏覽器的 IndexedDB。若要在手機與電腦之間搬移單字與照片，可匯出 `.json` 檔案。</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <button id="exportJsonBtn" class="btn btn-primary btn-sm" type="button">匯出備份 (.json)</button>
+              <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+                匯入還原 (.json)
+                <input id="importJsonInput" type="file" accept=".json" hidden />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card panel">
+          <h2>已上傳的訂正原圖</h2>
+          <div id="notesGrid" class="notes-grid"></div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav no-print" aria-label="手機導覽列">
+      <button class="bottom-btn active" data-tab="capture" type="button">拍照</button>
+      <button class="bottom-btn" data-tab="review" type="button">複習</button>
+      <button class="bottom-btn" data-tab="library" type="button">字庫</button>
+      <button class="bottom-btn" data-tab="analytics" type="button">診斷</button>
+      <button class="bottom-btn" data-tab="notes" type="button">設定</button>
+    </nav>
+  </div>
+
+  <div id="imageModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modalTitle">訂正筆記原圖</h3>
+        <button id="closeModalBtn" class="btn btn-sm btn-outline" type="button">關閉</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden no-print"></div>
+
+  <script src="./js/app.js"></script>
+</body>
+</html>

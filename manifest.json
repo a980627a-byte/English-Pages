@@ -1,0 +1,9 @@
+{
+  "name": "學測英文訂正本",
+  "short_name": "學測訂正本",
+  "description": "拍照上傳學測英文訂正，自動抓取手寫單字片語並間隔複習",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f3ee",
+  "theme_color": "#1d3557"
+}
