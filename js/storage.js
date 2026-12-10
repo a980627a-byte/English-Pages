@@ -187,39 +187,73 @@ window.VocabStore = (() => {
     return { card, stats: getStats() };
   }
 
-  function getNotes() {
+  function openImgDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("gsat_vocab_img_db", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("notes")) {
+          req.result.createObjectStore("notes", { keyPath: "id" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function getNotes() {
     try {
-      const raw = localStorage.getItem(notesKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
+      const db = await openImgDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("notes", "readonly");
+        const req = tx.objectStore("notes").getAll();
+        req.onsuccess = () => {
+          const rows = (req.result || []).filter((n) => n.owner === notesKey);
+          rows.sort((a, b) => (b.id || 0) - (a.id || 0));
+          resolve(rows);
+        };
+        req.onerror = () => resolve([]);
+      });
     } catch {
       return [];
     }
   }
 
-  function setNotes(notes) {
-    localStorage.setItem(notesKey, JSON.stringify(notes));
-  }
-
-  function saveNote({ image_url, source_tag, card_count }) {
+  async function saveNote({ image_url, source_tag, card_count }) {
     if (!image_url) return null;
-    const notes = getNotes();
-    const maxId = notes.reduce((m, n) => Math.max(m, Number(n.id || 0)), 0);
     const note = {
-      id: maxId + 1,
+      id: Date.now(),
+      owner: notesKey,
       image_url,
       source_tag: (source_tag || "").trim() || "未分類",
       card_count: Number(card_count || 0),
       created_at: new Date().toISOString(),
     };
-    notes.unshift(note);
-    setNotes(notes);
-    return note;
+    try {
+      const db = await openImgDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("notes", "readwrite");
+        tx.objectStore("notes").put(note);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // ignore
+    }
+    return { id: note.id, source_tag: note.source_tag };
   }
 
-  function deleteNote(id) {
-    const notes = getNotes().filter((n) => Number(n.id) !== Number(id));
-    setNotes(notes);
+  async function deleteNote(id) {
+    try {
+      const db = await openImgDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction("notes", "readwrite");
+        tx.objectStore("notes").delete(Number(id));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // ignore
+    }
     return { deleted: true, stats: getStats() };
   }
 

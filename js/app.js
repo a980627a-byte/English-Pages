@@ -477,7 +477,7 @@ async function saveBatchCards() {
   try {
     const tag = $("sourceTagInput").value.trim() || state.currentSourceTag;
     const savedNote = state.currentImageDataUrl
-      ? VocabStore.saveNote({
+      ? await VocabStore.saveNote({
           image_url: state.currentImageDataUrl,
           source_tag: tag,
           card_count: selected.length,
@@ -815,7 +815,7 @@ async function loadCheatSheet() {
 /* ---------- NOTES TAB ---------- */
 async function loadNotes() {
   const grid = $("notesGrid");
-  const notes = VocabStore.getNotes();
+  const notes = await VocabStore.getNotes();
   state.notesMap.clear();
   notes.forEach((n) => state.notesMap.set(n.id, n));
   if (!notes.length) {
@@ -846,7 +846,7 @@ window.openSingleNoteModal = (id) => {
 
 window.deleteNoteTile = async (id) => {
   if (!confirm("確定要刪除這張訂正原圖嗎？")) return;
-  const data = VocabStore.deleteNote(id);
+  const data = await VocabStore.deleteNote(id);
   updateStatsUI(data.stats);
   showToast("已刪除訂正原圖");
   loadNotes();
