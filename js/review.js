@@ -1,0 +1,330 @@
+const $ = (id) => document.getElementById(id);
+
+const FAMILIARITY_LABELS = {
+  1: "忘記",
+  2: "模糊",
+  3: "記得",
+  4: "超熟",
+};
+
+const state = {
+  cards: [],
+  currentIndex: 0,
+  isRevealed: false,
+  markedRatings: {},
+};
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function showToast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+function strategyStampHtml(level, strategy) {
+  if (!level && !strategy) return `<span class="stamp stamp-neutral">未分級</span>`;
+  const label = [level, strategy].filter(Boolean).join(" · ");
+  const upper = (level || "").toUpperCase();
+  let cls = "stamp-basic";
+  if (upper.includes("5") || upper.includes("6")) {
+    cls = "stamp-read";
+  } else if (upper.includes("3") || upper.includes("4") || (strategy || "").includes("拼寫")) {
+    cls = "stamp-spell";
+  }
+  return `<span class="stamp ${cls}">${escapeHtml(label)}</span>`;
+}
+
+function speakEnglish(text) {
+  if (!("speechSynthesis" in window)) {
+    showToast("此瀏覽器不支援語音朗讀");
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "en-US";
+  utter.rate = 0.92;
+  window.speechSynthesis.speak(utter);
+}
+
+async function loadTags() {
+  const stats = VocabStore.getStats();
+  const select = $("reviewTagFilter");
+  const current = select.value;
+  const presetTags = ["歷屆學測", "北模/全模", "單字/雜誌", "段考錯題", "參考書"];
+  const tags = Array.from(new Set([...presetTags, ...(stats.source_tags || [])]));
+  select.innerHTML =
+    `<option value="">全部來源</option>` +
+    tags.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("");
+  select.value = current;
+}
+
+async function loadReviewCards() {
+  const tag = $("reviewTagFilter").value;
+  const famFilter = $("reviewFamiliarityFilter").value;
+  const data = VocabStore.queryCards({ source_tag: tag, familiarity: famFilter });
+  let cards = [...(data.cards || [])];
+
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [cards[i], cards[j]] = [cards[j], cards[i]];
+  }
+
+  state.cards = cards;
+  state.currentIndex = 0;
+  state.isRevealed = false;
+  renderReviewStage();
+}
+
+function renderReviewStage() {
+  const stage = $("reviewStage");
+  if (!state.cards.length || state.currentIndex >= state.cards.length) {
+    stage.innerHTML = `
+      <div class="card review-card empty-state">
+        <p>${state.cards.length === 0 ? "目前沒有符合條件的單字" : "本輪單字已全部瀏覽完畢"}</p>
+        <span>可調整上方篩選條件，或點擊「重新整理」再複習一次。</span>
+        <div style="margin-top:14px;">
+          <button class="btn btn-primary btn-sm" type="button" onclick="restartReview()">重新開始本輪</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const card = state.cards[state.currentIndex];
+  const hasNotes = card.notes && card.notes.length > 0;
+  const sessionRating = state.markedRatings[card.id] || card.last_rating;
+  const familiarityBadge = sessionRating
+    ? `<span class="stamp rate-${sessionRating}">熟悉度：${escapeHtml(FAMILIARITY_LABELS[sessionRating])}</span>`
+    : `<span class="stamp stamp-neutral">尚未標記</span>`;
+
+  stage.innerHTML = `
+    <div class="card review-card" style="cursor:pointer;" onclick="handleCardClick(event)">
+      <div class="review-meta-row">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <span class="stamp stamp-basic">${state.currentIndex + 1} / ${state.cards.length}</span>
+          ${familiarityBadge}
+          ${strategyStampHtml(card.ceec_level, card.study_strategy)}
+          ${card.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
+          ${card.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${card.encounter_count} 次</span>` : ""}
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button>
+          ${hasNotes ? `<button class="btn btn-sm btn-outline" type="button" onclick="openCurrentNoteModal()">看訂正原圖</button>` : ""}
+        </div>
+      </div>
+
+      <div class="flashcard-front">
+        <h2 class="term-title">${escapeHtml(card.term)}</h2>
+        <div class="term-sub">${escapeHtml([card.pos, card.phonetic].filter(Boolean).join(" "))}</div>
+      </div>
+
+      ${
+        !state.isRevealed
+          ? `<div class="hint" style="text-align:center;margin-top:16px;">點擊字卡任意處或按空白鍵翻轉查看解答</div>`
+          : `
+        <div class="answer-box">
+          <p class="meaning-zh">${escapeHtml(card.term)}${card.pos ? ` (${escapeHtml(card.pos)})` : ""} — ${escapeHtml(card.meaning_zh)}</p>
+          ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
+          ${
+            card.word_family
+              ? `<div class="detail-block">
+                   <strong>詞性家族：</strong>${escapeHtml(card.word_family)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardField('word_family')">朗讀</button>
+                 </div>`
+              : ""
+          }
+          ${
+            card.confusable_words
+              ? `<div class="detail-block mark-red">
+                   <strong>易混淆字對比：</strong>${escapeHtml(card.confusable_words)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardField('confusable_words')">朗讀</button>
+                 </div>`
+              : ""
+          }
+          ${
+            card.collocations
+              ? `<div class="detail-block">
+                   <strong>常用搭配詞：</strong>${escapeHtml(card.collocations)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardField('collocations')">朗讀</button>
+                 </div>`
+              : ""
+          }
+          ${card.handwritten_note ? `<div class="detail-block"><strong>筆記補充：</strong>${escapeHtml(card.handwritten_note)}</div>` : ""}
+          ${
+            card.context_sentence
+              ? `<div class="detail-block">
+                   <strong>原題例句：</strong>${escapeHtml(card.context_sentence)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence()">朗讀</button>
+                 </div>`
+              : ""
+          }
+          ${
+            card.essay_template
+              ? `<div class="detail-block mark-green">
+                   <strong>作文萬用句型：</strong>${escapeHtml(card.essay_template)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardEssay()">朗讀</button>
+                 </div>`
+              : ""
+          }
+          ${
+            card.synonyms
+              ? `<div class="detail-block">
+                   <strong>同義字：</strong>${escapeHtml(card.synonyms)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardField('synonyms')">朗讀</button>
+                 </div>`
+              : ""
+          }
+
+          <div class="rating-grid">
+            <button class="rate-btn rate-1" type="button" onclick="submitCardRating(1)">1. 忘記</button>
+            <button class="rate-btn rate-2" type="button" onclick="submitCardRating(2)">2. 模糊</button>
+            <button class="rate-btn rate-3" type="button" onclick="submitCardRating(3)">3. 記得</button>
+            <button class="rate-btn rate-4" type="button" onclick="submitCardRating(4)">4. 超熟</button>
+          </div>
+        </div>
+      `
+      }
+    </div>
+  `;
+}
+
+window.restartReview = () => {
+  state.currentIndex = 0;
+  state.isRevealed = false;
+  renderReviewStage();
+};
+
+window.speakCardTerm = () => {
+  const card = state.cards[state.currentIndex];
+  if (card) speakEnglish(card.term);
+};
+
+window.speakCardField = (field) => {
+  const card = state.cards[state.currentIndex];
+  if (!card || !card[field]) return;
+  if (!("speechSynthesis" in window)) {
+    showToast("此瀏覽器不支援語音朗讀");
+    return;
+  }
+  const cleaned = String(card[field])
+    .replace(/\(\s*(?:adj|adv|n|v|vt|vi|prep|conj|pron|interj|art|aux|num|pl|abbr)\.?\s*\)/gi, " ")
+    .replace(/\b(?:vs|adj|adv|vt|vi|prep|conj|pron)\./gi, " ");
+  const parts = cleaned.match(/[A-Za-z][A-Za-z\s'-]*|[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g);
+  if (!parts || !parts.length) return;
+
+  window.speechSynthesis.cancel();
+  for (const raw of parts) {
+    const text = raw.trim();
+    if (!text) continue;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = /^[A-Za-z]/.test(text) ? "en-US" : "zh-TW";
+    utter.rate = 0.95;
+    window.speechSynthesis.speak(utter);
+  }
+};
+
+window.speakCardSentence = () => {
+  const card = state.cards[state.currentIndex];
+  if (card && card.context_sentence) speakEnglish(card.context_sentence);
+};
+
+window.speakCardEssay = () => {
+  const card = state.cards[state.currentIndex];
+  if (card && card.essay_template) {
+    const englishPart = card.essay_template.split("（")[0];
+    speakEnglish(englishPart);
+  }
+};
+
+window.revealAnswer = () => {
+  state.isRevealed = true;
+  renderReviewStage();
+};
+
+window.handleCardClick = (e) => {
+  if (e.target.closest("button, a, input, select, textarea")) return;
+  state.isRevealed = !state.isRevealed;
+  renderReviewStage();
+};
+
+window.submitCardRating = async (rating) => {
+  const card = state.cards[state.currentIndex];
+  if (!card) return;
+  VocabStore.rateCard(card.id, rating);
+  state.markedRatings[card.id] = rating;
+  card.last_rating = rating;
+  card.last_reviewed_at = new Date().toISOString();
+  showToast(`已標記「${FAMILIARITY_LABELS[rating]}」`);
+  state.currentIndex += 1;
+  state.isRevealed = false;
+  renderReviewStage();
+};
+
+window.openCurrentNoteModal = () => {
+  const card = state.cards[state.currentIndex];
+  if (!card || !card.notes || !card.notes.length) return;
+  const note = card.notes[0];
+  $("noteModalTitle").textContent = `${card.term} — 訂正原圖`;
+  $("noteModalImg").src = note.image_url;
+  $("noteModalMeta").textContent = `來源：${note.source_tag || "未分類"}`;
+  $("noteModal").classList.remove("hidden");
+};
+
+function closeNoteModal() {
+  $("noteModal").classList.add("hidden");
+}
+
+function setupKeyboardShortcuts() {
+  document.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (e.code === "Space" && !state.isRevealed && state.cards[state.currentIndex]) {
+      e.preventDefault();
+      window.revealAnswer();
+      return;
+    }
+    if (state.isRevealed && ["1", "2", "3", "4"].includes(e.key)) {
+      e.preventDefault();
+      window.submitCardRating(Number(e.key));
+    }
+  });
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    if (false) { const meRes = await fetch("/api/me");
+    if (meRes.ok) {
+      const me = await meRes.json();
+      if (me.google_oauth_enabled && !me.logged_in) {
+        $("reviewStage").innerHTML = `
+          <div class="card review-card empty-state">
+            <p>請先使用 Google 帳號登入</p>
+            <span>登入後即可複習自己單字庫內的單字。</span>
+            <div style="margin-top:14px;">
+              <a class="btn btn-primary btn-sm" href="/auth/google/login" style="text-decoration:none;">使用 Google 帳號登入</a>
+            </div>
+          </div>`;
+        return;
+      }
+      VocabStore.init("guest"); } VocabStore.init("guest");
+    }
+  } catch {
+    // ignore
+  }
+  $("reviewTagFilter").addEventListener("change", loadReviewCards);
+  $("reviewFamiliarityFilter").addEventListener("change", loadReviewCards);
+  $("reloadReviewBtn").addEventListener("click", loadReviewCards);
+  $("closeNoteModalBtn").addEventListener("click", closeNoteModal);
+  $("closeNoteModalBackdrop").addEventListener("click", closeNoteModal);
+  setupKeyboardShortcuts();
+  await loadTags();
+  await loadReviewCards();
+});
