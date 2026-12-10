@@ -376,25 +376,15 @@ async function runExtraction() {
   btn.textContent = "壓縮並辨識筆記中...";
 
   try {
-    const compressedBlob = await compressImageForUpload(state.selectedBlob);
+    const rawBlob = state.selectedBlob;
     state.currentImageDataUrl = await new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result || "");
       reader.onerror = () => resolve("");
-      reader.readAsDataURL(state.selectedBlob);
+      reader.readAsDataURL(rawBlob);
     });
-    const fd = new FormData();
-    fd.append("file", compressedBlob, state.selectedFileName || "note.jpg");
-    fd.append("source_tag", $("sourceTagInput").value.trim() || "未分類");
-    fd.append("custom_hint", $("customHintInput").value.trim());
-
-    const apiKey = (localStorage.getItem("gsat_gemini_api_key") || "").trim();
-    if (!apiKey) throw new Error("請先在右上角輸入並儲存你的 Gemini API Key");
-    const base64Img = await new Promise((resolve) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result || "").split(",")[1] || "");
-      r.readAsDataURL(compressedBlob);
-    });
+    const base64Img = String(state.currentImageDataUrl || "").split(",")[1] || "";
+    const imgMime = rawBlob.type || "image/jpeg";
     const customHint = ($("customHintInput")?.value || "").trim();
     const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。
 請仔細觀察這張學測英文考卷、模考題本或筆記照片，並遵守以下規則：
@@ -427,7 +417,7 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }, { inline_data: { mime_type: "image/jpeg", data: base64Img } }] }],
+          contents: [{ parts: [{ text: promptText }, { inline_data: { mime_type: imgMime, data: base64Img } }] }],
           generationConfig: { responseMimeType: "application/json" },
         }),
       });
