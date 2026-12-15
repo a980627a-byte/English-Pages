@@ -131,7 +131,6 @@ window.VocabStore = (() => {
           collocations: (item.collocations || "").trim(),
           is_essay_vocab: Boolean(item.is_essay_vocab),
           essay_template: (item.essay_template || "").trim(),
-          error_reason: (item.error_reason || "").trim(),
           source_tags: cleanTag,
           encounter_count: 1,
           last_rating: null,

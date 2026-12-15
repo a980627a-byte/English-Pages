@@ -289,16 +289,6 @@ select {
 
 .tag-chip,
 .filter-chip,
-.reason-chip {
-  border: 1px solid var(--border-strong);
-  background: var(--surface-tint);
-  color: var(--ink);
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
 
 .tag-chip.active,
 .filter-chip.active {
@@ -307,11 +297,6 @@ select {
   border-color: var(--navy);
 }
 
-.reason-chip.active {
-  background: var(--red);
-  color: #fff;
-  border-color: var(--red);
-}
 
 .panel-header-row {
   display: flex;
@@ -370,12 +355,6 @@ select {
   margin-bottom: 3px;
 }
 
-.reason-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 3px;
-}
 
 .save-bar {
   margin-top: 14px;

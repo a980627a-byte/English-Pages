@@ -1,11 +1,3 @@
-const ERROR_REASONS = [
-  "單字完全不認識",
-  "背過但忘記意思",
-  "介系詞片語背錯",
-  "看錯詞性",
-  "長難句結構看不懂",
-];
-
 const state = {
   selectedBlob: null,
   selectedFileName: "",
@@ -49,11 +41,11 @@ function strategyStampHtml(level, strategy, source) {
 }
 
 
-// 朗讀時與背景音樂（如 Spotify）混音播放，不中斷也不降低音樂音量；唸完恢復
+// 朗讀時讓背景音樂（如 Spotify）變小聲而不是被中斷；唸完恢復
 let speakToken = 0;
 function duckMusic(on) {
   try {
-    if (navigator.audioSession) navigator.audioSession.type = on ? "ambient" : "auto";
+    if (navigator.audioSession) navigator.audioSession.type = on ? "transient" : "auto";
   } catch {}
 }
 function speakUtterances(list) {
@@ -344,11 +336,6 @@ window.updateExtractField = (idx, key, val) => {
   state.extractedItems[idx][key] = val;
 };
 
-window.setExtractErrorReason = (idx, reason) => {
-  state.extractedItems[idx].error_reason = reason;
-  renderExtractedItems();
-};
-
 window.updatePosPhonetic = (idx, val) => {
   const parts = val.trim().split(/\s+/);
   state.extractedItems[idx].pos = parts[0] || "";
@@ -399,7 +386,7 @@ async function runExtraction() {
    - \`error_reason\`：推測或標註最可能的錯因（五選一：\`單字完全不認識\`、\`背過但忘記意思\`、\`介系詞片語背錯\`、\`看錯詞性\`、\`長難句結構看不懂\`）。
 6. 若圖片中完全沒有手寫標記或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
-請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":"","error_reason":""}]}`;
+請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
     if (!apiKey) {
       throw new Error("請先設定並儲存 Gemini API Key");
@@ -430,10 +417,10 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 
     state.currentSourceTag = data.source_tag;
     state.extractedItems = (data.items || []).map((item) =>
-      applyCeecLevel({ error_reason: "單字完全不認識", ...item, _selected: true })
+      applyCeecLevel({ ...item, _selected: true })
     );
 
-    $("extractSummary").textContent = data.summary || "已完成辨識，請確認大考分級與錯因後存入單字庫：";
+    $("extractSummary").textContent = data.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     renderExtractedItems();
     showToast(`抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
@@ -659,7 +646,6 @@ function bindEvents() {
       confusable_words: "",
       is_essay_vocab: false,
       essay_template: "",
-      error_reason: "單字完全不認識",
       _selected: true,
     });
     renderExtractedItems();
