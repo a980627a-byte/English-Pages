@@ -54,11 +54,12 @@ function duckMusic(on) {
 }
 function speakUtterances(list) {
   const token = ++speakToken;
+  if (window.SpotifyResume) SpotifyResume.beforeSpeech();
   duckMusic(true);
   window.speechSynthesis.cancel();
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
-      const restore = () => { if (token === speakToken) duckMusic(false); };
+      const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
       utter.onend = restore;
       utter.onerror = restore;
     }

@@ -50,11 +50,12 @@ function duckMusic(on) {
 }
 function speakUtterances(list) {
   const token = ++speakToken;
+  if (window.SpotifyResume) SpotifyResume.beforeSpeech();
   duckMusic(true);
   window.speechSynthesis.cancel();
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
-      const restore = () => { if (token === speakToken) duckMusic(false); };
+      const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
       utter.onend = restore;
       utter.onerror = restore;
     }
@@ -681,3 +682,19 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 });
+
+// Spotify 自動續播 UI
+(function initSpotifyUi() {
+  const btn = document.getElementById("spotifyConnectBtn");
+  const toggle = document.getElementById("spotifyResumeToggle");
+  if (!btn || !toggle || !window.SpotifyResume) return;
+  const refresh = () => {
+    btn.textContent = SpotifyResume.connected() ? "Spotify 已連結" : "連結 Spotify";
+    toggle.checked = SpotifyResume.enabled();
+  };
+  btn.addEventListener("click", () => {
+    if (!SpotifyResume.connected()) SpotifyResume.connect();
+  });
+  toggle.addEventListener("change", () => SpotifyResume.setEnabled(toggle.checked));
+  refresh();
+})();

@@ -19,12 +19,13 @@ function duckMusic(on) {
 function speakEnglish(text) {
   if (!text || !("speechSynthesis" in window)) return;
   const token = ++speakToken;
+  if (window.SpotifyResume) SpotifyResume.beforeSpeech();
   duckMusic(true);
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = "en-US";
   utter.rate = 0.92;
-  const restore = () => { if (token === speakToken) duckMusic(false); };
+  const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
   utter.onend = restore;
   utter.onerror = restore;
   window.speechSynthesis.speak(utter);

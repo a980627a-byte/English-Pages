@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>連結 Spotify — 學測英文訂正本</title>
+</head>
+<body>
+  <p id="msg">正在連結 Spotify…</p>
+  <script src="./js/spotify.js"></script>
+  <script>
+    SpotifyResume.handleCallback()
+      .then((ok) => {
+        document.getElementById("msg").textContent = ok
+          ? "連結成功，正在回主頁…"
+          : "連結失敗，請回主頁再試一次。";
+        if (ok) setTimeout(() => location.replace("./index.html"), 600);
+      })
+      .catch(() => {
+        document.getElementById("msg").textContent = "連結失敗，請回主頁再試一次。";
+      });
+  </script>
+</body>
+</html>
