@@ -45,11 +45,11 @@ function strategyStampHtml(level, strategy, source) {
 }
 
 
-// 朗讀時讓背景音樂（如 Spotify）變小聲而不是被中斷；唸完恢復
+// 朗讀時與背景音樂（如 Spotify）混音播放，不中斷也不降低音樂音量；唸完恢復
 let speakToken = 0;
 function duckMusic(on) {
   try {
-    if (navigator.audioSession) navigator.audioSession.type = on ? "transient" : "auto";
+    if (navigator.audioSession) navigator.audioSession.type = on ? "ambient" : "auto";
   } catch {}
 }
 function speakUtterances(list) {
