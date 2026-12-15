@@ -102,6 +102,7 @@ window.VocabStore = (() => {
         }
         existing.study_strategy = existing.study_strategy || (item.study_strategy || "").trim();
         existing.secondary_meaning = existing.secondary_meaning || (item.secondary_meaning || "").trim();
+        existing.polysemy = existing.polysemy || (item.polysemy || "").trim();
         existing.word_family = existing.word_family || (item.word_family || "").trim();
         existing.confusable_words = existing.confusable_words || (item.confusable_words || "").trim();
         existing.collocations = existing.collocations || (item.collocations || "").trim();
@@ -126,6 +127,7 @@ window.VocabStore = (() => {
           ceec_level_source: (item.ceec_level_source || "").trim(),
           study_strategy: (item.study_strategy || "").trim(),
           secondary_meaning: (item.secondary_meaning || "").trim(),
+          polysemy: (item.polysemy || "").trim(),
           word_family: (item.word_family || "").trim(),
           confusable_words: (item.confusable_words || "").trim(),
           collocations: (item.collocations || "").trim(),

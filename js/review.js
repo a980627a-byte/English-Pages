@@ -155,6 +155,7 @@ function renderReviewStage() {
         <div class="answer-box">
           <p class="meaning-zh">${escapeHtml(card.term)}${card.pos ? ` (${escapeHtml(card.pos)})` : ""} — ${escapeHtml(card.meaning_zh)}</p>
           ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
+          ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
           ${
             card.word_family
               ? `<div class="detail-block">

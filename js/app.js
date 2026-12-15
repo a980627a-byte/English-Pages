@@ -257,6 +257,10 @@ function renderExtractedItems() {
             <input type="text" value="${escapeHtml(item.secondary_meaning || '')}" oninput="updateExtractField(${idx}, 'secondary_meaning', this.value)" />
           </div>
           <div class="full">
+            <span class="field-label">重要一字多義（學測可能會考）</span>
+            <input type="text" value="${escapeHtml(item.polysemy || '')}" oninput="updateExtractField(${idx}, 'polysemy', this.value)" />
+          </div>
+          <div class="full">
             <span class="field-label">詞性家族（文意選填／混合題）</span>
             <input type="text" value="${escapeHtml(item.word_family || '')}" oninput="updateExtractField(${idx}, 'word_family', this.value)" />
           </div>
@@ -377,7 +381,7 @@ async function runExtraction() {
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
 6. 若圖片中完全沒有手寫標記或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
-請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
     if (!apiKey) {
       throw new Error("請先設定並儲存 Gemini API Key");
@@ -505,6 +509,7 @@ function renderLibrary(cards) {
         </div>
         <div style="font-weight:700;color:var(--navy);">${escapeHtml(c.meaning_zh)}</div>
         ${c.secondary_meaning ? `<div style="font-size:0.84rem;color:var(--amber);">熟詞僻義：${escapeHtml(c.secondary_meaning)}</div>` : ""}
+        ${c.polysemy ? `<div style="font-size:0.84rem;">一字多義：${escapeHtml(c.polysemy)}</div>` : ""}
         ${c.word_family ? `<div style="font-size:0.84rem;">詞性家族：${escapeHtml(c.word_family)}</div>` : ""}
         ${c.confusable_words ? `<div style="font-size:0.84rem;color:var(--red);">易混淆：${escapeHtml(c.confusable_words)}</div>` : ""}
         ${c.collocations ? `<div style="font-size:0.84rem;">搭配詞：${escapeHtml(c.collocations)}</div>` : ""}
@@ -633,6 +638,7 @@ function bindEvents() {
       ceec_level_source: "",
       study_strategy: "",
       secondary_meaning: "",
+      polysemy: "",
       word_family: "",
       confusable_words: "",
       is_essay_vocab: false,
