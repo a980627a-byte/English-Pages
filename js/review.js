@@ -44,16 +44,37 @@ function strategyStampHtml(level, strategy, source) {
   return `<span class="stamp ${cls}">${escapeHtml(label)}</span>`;
 }
 
+
+// 朗讀時讓背景音樂（如 Spotify）變小聲而不是被中斷；唸完恢復
+let speakToken = 0;
+function duckMusic(on) {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = on ? "transient" : "auto";
+  } catch {}
+}
+function speakUtterances(list) {
+  const token = ++speakToken;
+  duckMusic(true);
+  window.speechSynthesis.cancel();
+  list.forEach((utter, idx) => {
+    if (idx === list.length - 1) {
+      const restore = () => { if (token === speakToken) duckMusic(false); };
+      utter.onend = restore;
+      utter.onerror = restore;
+    }
+    window.speechSynthesis.speak(utter);
+  });
+}
+
 function speakEnglish(text) {
   if (!("speechSynthesis" in window)) {
     showToast("此瀏覽器不支援語音朗讀");
     return;
   }
-  window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = "en-US";
   utter.rate = 0.92;
-  window.speechSynthesis.speak(utter);
+  speakUtterances([utter]);
 }
 
 async function loadTags() {
@@ -221,15 +242,16 @@ window.speakCardField = (field) => {
   const parts = cleaned.match(/[A-Za-z][A-Za-z\s'-]*|[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g);
   if (!parts || !parts.length) return;
 
-  window.speechSynthesis.cancel();
+  const utterances = [];
   for (const raw of parts) {
     const text = raw.trim();
     if (!text) continue;
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = /^[A-Za-z]/.test(text) ? "en-US" : "zh-TW";
     utter.rate = 0.95;
-    window.speechSynthesis.speak(utter);
+    utterances.push(utter);
   }
+  if (utterances.length) speakUtterances(utterances);
 };
 
 window.speakCardSentence = () => {

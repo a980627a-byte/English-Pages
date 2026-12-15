@@ -48,6 +48,28 @@ function strategyStampHtml(level, strategy, source) {
   return `<span class="stamp ${cls}">${escapeHtml(label)}</span>`;
 }
 
+
+// 朗讀時讓背景音樂（如 Spotify）變小聲而不是被中斷；唸完恢復
+let speakToken = 0;
+function duckMusic(on) {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = on ? "transient" : "auto";
+  } catch {}
+}
+function speakUtterances(list) {
+  const token = ++speakToken;
+  duckMusic(true);
+  window.speechSynthesis.cancel();
+  list.forEach((utter, idx) => {
+    if (idx === list.length - 1) {
+      const restore = () => { if (token === speakToken) duckMusic(false); };
+      utter.onend = restore;
+      utter.onerror = restore;
+    }
+    window.speechSynthesis.speak(utter);
+  });
+}
+
 function speakEnglish(text) {
   if (!("speechSynthesis" in window)) {
     showToast("此瀏覽器不支援語音朗讀");
@@ -55,11 +77,10 @@ function speakEnglish(text) {
   }
   const clean = text.replace(/\.\.\./g, " ").replace(/_____/g, "blank").trim();
   if (!clean) return;
-  window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(clean);
   utter.lang = "en-US";
   utter.rate = 0.92;
-  window.speechSynthesis.speak(utter);
+  speakUtterances([utter]);
 }
 
 
