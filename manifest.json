@@ -1,7 +1,7 @@
 {
   "name": "學測英文訂正筆記｜Smart GSAT Vocab",
   "short_name": "學測訂正筆記",
-  "description": "拍照上傳學測英文訂正，自動萃取手寫筆記單字片語並智慧間隔複習",
+  "description": "拍照上傳學測英文訂正，自動萃取手寫筆記單字片語，隨時複習單字卡",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f8fafc",

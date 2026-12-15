@@ -9,7 +9,6 @@ const ERROR_REASONS = [
 const state = {
   selectedBlob: null,
   selectedFileName: "",
-  currentNoteId: null,
   currentSourceTag: "歷屆學測",
   extractedItems: [],
   libraryFilter: "all",
@@ -131,11 +130,6 @@ function updateStatsUI(stats) {
   const tagOptions = ['<option value="">全部來源</option>'].concat(
     mergedTags.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`)
   );
-  if ($("reviewTagFilter")) {
-    const prevReviewTag = $("reviewTagFilter").value;
-    $("reviewTagFilter").innerHTML = tagOptions.join("");
-    $("reviewTagFilter").value = prevReviewTag;
-  }
   if ($("libraryTagFilter")) {
     const prevLibTag = $("libraryTagFilter").value;
     $("libraryTagFilter").innerHTML = tagOptions.join("");
@@ -413,7 +407,6 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     const data = JSON.parse(rawText);
     data.extractor_mode = "gemini";
 
-    state.currentNoteId = data.note_id;
     state.currentSourceTag = data.source_tag;
     state.extractedItems = (data.items || []).map((item) =>
       applyCeecLevel({ error_reason: "單字完全不認識", ...item, _selected: true })

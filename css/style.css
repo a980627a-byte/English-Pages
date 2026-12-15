@@ -441,21 +441,6 @@ select {
   border-color: var(--border);
 }
 
-/* Enrich Banner */
-.enrich-banner {
-  background: var(--amber-soft);
-  border: 1px solid #eab308;
-  border-radius: var(--radius);
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 0.9rem;
-}
-
 /* Review Tab */
 .review-toolbar {
   padding: 10px 14px;
@@ -465,30 +450,6 @@ select {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-.mode-switch {
-  display: inline-flex;
-  background: var(--surface-tint);
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
-  padding: 2px;
-}
-
-.seg-btn {
-  border: none;
-  background: transparent;
-  padding: 6px 13px;
-  border-radius: 5px;
-  font-weight: 600;
-  font-size: 0.88rem;
-  cursor: pointer;
-  color: var(--ink-muted);
-}
-
-.seg-btn.active {
-  background: var(--navy);
-  color: #fff;
 }
 
 .filter-inline {
@@ -686,136 +647,6 @@ select {
   border-top: 1px solid var(--border);
 }
 
-/* Analytics & Cheat Sheet */
-.analytics-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.insight-banner {
-  background: var(--navy-soft);
-  border-left: 3px solid var(--navy);
-  padding: 10px 12px;
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin-bottom: 14px;
-}
-
-.breakdown-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.breakdown-row {
-  cursor: pointer;
-}
-
-.breakdown-label-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-.bar-track {
-  height: 8px;
-  background: var(--surface-tint);
-  border-radius: 4px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-}
-
-.bar-fill {
-  height: 100%;
-  background: var(--navy);
-  transition: width 0.3s ease;
-}
-
-.stubborn-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.stubborn-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: var(--surface-tint);
-  border: 1px solid var(--border);
-}
-
-.cheat-sheet-card {
-  margin-top: 8px;
-}
-
-.cheat-sheet-grid {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-}
-
-.cheat-item {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: var(--surface-tint);
-  font-size: 0.85rem;
-  break-inside: avoid;
-}
-
-.cheat-item-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px;
-  margin-bottom: 3px;
-}
-
-.cheat-term {
-  font-weight: 700;
-  font-size: 0.98rem;
-  font-family: Georgia, "Times New Roman", serif;
-}
-
-.print-only-header {
-  display: none;
-}
-
-/* Notes & Sync Tab */
-.sync-panel {
-  margin-bottom: 16px;
-}
-
-.lan-urls {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.lan-url-pill {
-  background: var(--surface-tint);
-  border: 1px solid var(--border-strong);
-  color: var(--navy);
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 700;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .notes-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -925,9 +756,7 @@ select {
 }
 
 @media (max-width: 860px) {
-  .capture-grid,
-  .analytics-grid,
-  .cheat-sheet-grid {
+  .capture-grid {
     grid-template-columns: 1fr;
   }
   .stats-strip {
@@ -962,36 +791,8 @@ select {
   .tab-panel {
     display: none !important;
   }
-  #tab-analytics {
-    display: block !important;
-  }
   .card {
     border: none;
     padding: 0;
-  }
-  .print-only-header {
-    display: block;
-    margin-bottom: 8px;
-    border-bottom: 1.5px solid #000;
-    padding-bottom: 4px;
-  }
-  .print-only-header h2 {
-    margin: 0;
-    font-size: 13pt;
-  }
-  .print-only-header p {
-    margin: 2px 0 0;
-    font-size: 8.5pt;
-    color: #444;
-  }
-  .cheat-sheet-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
-  }
-  .cheat-item {
-    padding: 6px 8px;
-    font-size: 8.5pt;
-    background: #fff;
-    border-color: #cbd5e1;
   }
 }
