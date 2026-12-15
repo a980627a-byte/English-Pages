@@ -94,6 +94,7 @@ function startQuiz(cards) {
   quiz.score = 0;
   quiz.picked = null;
   quiz.wrong = [];
+  quiz.autoPlayedIndex = -1;
   makeQuestion();
   renderQuiz();
 }
@@ -166,6 +167,10 @@ function renderQuiz() {
       }
     </div>`;
 
+  if (dir === "en2zh" && quiz.picked === null && quiz.autoPlayedIndex !== quiz.index) {
+    quiz.autoPlayedIndex = quiz.index;
+    speakEnglish(card.term);
+  }
   stage.querySelectorAll("[data-pick]").forEach((btn) => {
     btn.addEventListener("click", () => pickOption(Number(btn.dataset.pick)));
   });
