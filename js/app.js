@@ -12,13 +12,9 @@ const state = {
   currentNoteId: null,
   currentSourceTag: "歷屆學測",
   extractedItems: [],
-  dueCards: [],
-  currentDueIndex: 0,
-  isRevealed: false,
   libraryFilter: "all",
   libraryCardsMap: new Map(),
   notesMap: new Map(),
-  status: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -40,9 +36,9 @@ function escapeHtml(text = "") {
     .replace(/'/g, "&#39;");
 }
 
-function strategyStampHtml(level, strategy) {
+function strategyStampHtml(level, strategy, source) {
   if (!level && !strategy) return "";
-  const label = [level, strategy].filter(Boolean).join(" · ");
+  const label = [level, source === "inferred" ? "推測" : "", strategy].filter(Boolean).join(" · ");
   const upper = (level || "").toUpperCase();
   let cls = "stamp-basic";
   if (upper.includes("5") || upper.includes("6")) {
@@ -67,6 +63,49 @@ function speakEnglish(text) {
   window.speechSynthesis.speak(utter);
 }
 
+
+const CEEC_MAP = (() => {
+  const m = new Map();
+  const src = window.CEEC_LEVEL_WORDS || {};
+  for (const [level, words] of Object.entries(src)) {
+    for (const w of words.split(" ")) if (!m.has(w)) m.set(w, Number(level));
+  }
+  return m;
+})();
+const IRREGULAR = {children:"child",men:"man",women:"woman",teeth:"tooth",feet:"foot",mice:"mouse",geese:"goose",people:"person",took:"take",went:"go",gone:"go",saw:"see",seen:"see",gave:"give",given:"give",wrote:"write",written:"write",spoke:"speak",spoken:"speak",broke:"break",broken:"break",chose:"choose",chosen:"choose",drove:"drive",driven:"drive",ate:"eat",eaten:"eat",fell:"fall",felt:"feel",found:"find",got:"get",gotten:"get",held:"hold",kept:"keep",knew:"know",known:"know",left:"leave",lost:"lose",made:"make",met:"meet",paid:"pay",ran:"run",said:"say",sold:"sell",sent:"send",spent:"spend",stood:"stand",taught:"teach",thought:"think",told:"tell",understood:"understand",wore:"wear",won:"win",brought:"bring",bought:"buy",caught:"catch",became:"become",began:"begin",begun:"begin",drank:"drink",forgot:"forget",grew:"grow",heard:"hear",led:"lead",lent:"lend",meant:"mean",rode:"ride",rose:"rise",sat:"sit",slept:"sleep",swam:"swim",threw:"throw",woke:"wake",better:"good",best:"good",worse:"bad",worst:"bad"};
+function lookupCeecLevel(term) {
+  const t = String(term || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!t) return null;
+  if (CEEC_MAP.has(t)) return CEEC_MAP.get(t);
+  const first = t.split(" ")[0];
+  const cands = [first, IRREGULAR[first]];
+  if (first.endsWith("ies")) cands.push(first.slice(0,-3)+"y");
+  if (first.endsWith("ied")) cands.push(first.slice(0,-3)+"y");
+  if (first.endsWith("ing")) cands.push(first.slice(0,-3), first.slice(0,-3)+"e", first.slice(0,-4));
+  if (first.endsWith("ed")) cands.push(first.slice(0,-2), first.slice(0,-1), first.slice(0,-3));
+  if (first.endsWith("es")) cands.push(first.slice(0,-2), first.slice(0,-1));
+  if (first.endsWith("s")) cands.push(first.slice(0,-1));
+  if (first.endsWith("er")) cands.push(first.slice(0,-2), first.slice(0,-1));
+  if (first.endsWith("est")) cands.push(first.slice(0,-3), first.slice(0,-2));
+  if (first.endsWith("ly")) cands.push(first.slice(0,-2));
+  for (const c of cands) if (c && CEEC_MAP.has(c)) return CEEC_MAP.get(c);
+  return null;
+}
+function applyCeecLevel(item) {
+  if (item.ceec_level_source === "manual") return item;
+  const level = lookupCeecLevel(item.term);
+  if (level) {
+    item.ceec_level = `Level ${level}`;
+    item.ceec_level_source = "official";
+    if (level <= 2) item.study_strategy = "基礎必熟";
+    else if (level <= 4) item.study_strategy = "必須會拼寫（應付中譯英與作文）";
+    else item.study_strategy = "閱讀看懂即可";
+  } else if (item.ceec_level) {
+    item.ceec_level_source = "inferred";
+  }
+  return item;
+}
+
 function switchTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
@@ -75,12 +114,7 @@ function switchTab(tabName) {
     btn.classList.toggle("active", btn.dataset.tab === tabName);
   });
 
-  if (tabName === "review") loadDueCards();
   if (tabName === "library") loadLibrary();
-  if (tabName === "analytics") {
-    loadWeaknessAnalytics();
-    loadCheatSheet();
-  }
   if (tabName === "notes") loadNotes();
 }
 
@@ -108,39 +142,6 @@ function updateStatsUI(stats) {
     $("libraryTagFilter").value = prevLibTag;
   }
 }
-
-async function fetchStatus() {
-  const res = await fetch("/api/status");
-  const data = await res.json();
-  state.status = data;
-  updateStatsUI(data.stats);
-  renderSyncInfo(data);
-}
-
-function renderSyncInfo(data) {
-  const lanBox = $("lanUrlsBox");
-  const urls = data.lan_urls && data.lan_urls.length
-    ? data.lan_urls
-    : [window.location.origin];
-  lanBox.innerHTML = urls
-    .map(
-      (u) => `
-      <div class="lan-url-pill">
-        <span>${escapeHtml(u)}</span>
-        <button type="button" class="btn btn-sm btn-outline" onclick="copyText('${escapeHtml(u)}')">複製網址</button>
-      </div>`
-    )
-    .join("");
-}
-
-window.copyText = async (text) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast("已複製網址");
-  } catch {
-    showToast("請手動選取網址複製");
-  }
-};
 
 async function compressImage(file) {
   return new Promise((resolve, reject) => {
@@ -208,7 +209,7 @@ function renderExtractedItems() {
           <label class="check-wrap">
             <input type="checkbox" class="item-check" ${item._selected !== false ? "checked" : ""} onchange="toggleExtractItem(${idx}, this.checked)" />
             <span>#${idx + 1} ${escapeHtml(item.term || "新單字")}</span>
-            ${strategyStampHtml(item.ceec_level, item.study_strategy)}
+            ${strategyStampHtml(item.ceec_level, item.study_strategy, item.ceec_level_source)}
             ${item.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
           </label>
           <button type="button" class="btn btn-sm btn-danger" onclick="removeExtractItem(${idx})">移除</button>
@@ -299,6 +300,7 @@ function renderExtractedItems() {
 
 window.onExtractLevelChange = (idx, level) => {
   state.extractedItems[idx].ceec_level = level;
+  state.extractedItems[idx].ceec_level_source = "manual";
   if (level === "Level 3" || level === "Level 4") {
     state.extractedItems[idx].study_strategy = "必須會拼寫（應付中譯英與作文）";
   } else if (level === "Level 5" || level === "Level 6") {
@@ -337,37 +339,6 @@ window.updatePosPhonetic = (idx, val) => {
   state.extractedItems[idx].pos = parts[0] || "";
   state.extractedItems[idx].phonetic = parts.slice(1).join(" ");
 };
-
-async function compressImageForUpload(blob, maxSide = 960, quality = 0.75) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    const url = URL.createObjectURL(blob);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      let { width, height } = img;
-      if (Math.max(width, height) > maxSide) {
-        const scale = maxSide / Math.max(width, height);
-        width = Math.round(width * scale);
-        height = Math.round(height * scale);
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, width, height);
-      canvas.toBlob(
-        (out) => resolve(out || blob),
-        "image/jpeg",
-        quality
-      );
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve(blob);
-    };
-    img.src = url;
-  });
-}
 
 async function runExtraction() {
   if (!state.selectedBlob) return;
@@ -444,11 +415,9 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 
     state.currentNoteId = data.note_id;
     state.currentSourceTag = data.source_tag;
-    state.extractedItems = (data.items || []).map((item) => ({
-      error_reason: "單字完全不認識",
-      ...item,
-      _selected: true,
-    }));
+    state.extractedItems = (data.items || []).map((item) =>
+      applyCeecLevel({ error_reason: "單字完全不認識", ...item, _selected: true })
+    );
 
     $("extractSummary").textContent = data.summary || "已完成辨識，請確認大考分級與錯因後存入單字庫：";
     renderExtractedItems();
@@ -482,7 +451,7 @@ async function saveBatchCards() {
           card_count: selected.length,
         })
       : null;
-    const itemsWithNotes = selected.map((it) => ({
+    const itemsWithNotes = selected.map((it) => applyCeecLevel(it)).map((it) => ({
       ...it,
       notes: savedNote ? [savedNote] : [],
     }));
@@ -500,149 +469,10 @@ async function saveBatchCards() {
   }
 }
 
-/* ---------- REVIEW TAB ---------- */
-async function loadDueCards() {
-  const tag = $("reviewTagFilter") ? $("reviewTagFilter").value : "";
-  const params = new URLSearchParams();
-  if (tag) params.set("source_tag", tag);
-  const res = await fetch(`/api/cards/due?${params.toString()}`);
-  const data = await res.json();
-  state.dueCards = data.cards || [];
-  state.currentDueIndex = 0;
-  state.isRevealed = false;
-  updateStatsUI(data.stats);
-  renderReviewStage();
-}
-
-function renderReviewStage() {
-  const stage = $("reviewStage");
-  if (!state.dueCards.length || state.currentDueIndex >= state.dueCards.length) {
-    stage.innerHTML = `
-      <div class="card review-card empty-state">
-        <p>今日待複習已全部完成</p>
-        <span>可回「拍照訂正」新增筆記，或到「弱點與急救單」檢視重點。</span>
-      </div>`;
-    return;
-  }
-
-  const card = state.dueCards[state.currentDueIndex];
-  const previews = card.interval_previews || { 1: "10 分鐘", 2: "12 小時", 3: "1 天", 4: "3 天" };
-  const hasNotes = card.notes && card.notes.length > 0;
-
-  stage.innerHTML = `
-    <div class="card review-card">
-      <div class="review-meta-row">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <span class="stamp stamp-basic">${state.currentDueIndex + 1} / ${state.dueCards.length}</span>
-          ${strategyStampHtml(card.ceec_level, card.study_strategy)}
-          ${card.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
-          ${card.error_reason ? `<span class="stamp stamp-neutral">${escapeHtml(card.error_reason)}</span>` : ""}
-          ${card.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${card.encounter_count} 次</span>` : ""}
-        </div>
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button>
-          ${hasNotes ? `<button class="btn btn-sm btn-outline" type="button" onclick="openCurrentNoteModal()">看訂正原圖</button>` : ""}
-        </div>
-      </div>
-
-      <div class="flashcard-front">
-        <h2 class="term-title">${escapeHtml(card.term)}</h2>
-        <div class="term-sub">${escapeHtml([card.pos, card.phonetic].filter(Boolean).join(" "))}</div>
-      </div>
-
-      ${
-        !state.isRevealed
-          ? `<button id="revealAnswerBtn" class="btn btn-primary btn-block btn-lg" type="button" onclick="revealAnswer()">顯示解答與筆記（空白鍵）</button>`
-          : `
-        <div class="answer-box">
-          <p class="meaning-zh">${escapeHtml(card.term)} — ${escapeHtml(card.meaning_zh)}</p>
-          ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
-          ${card.word_family ? `<div class="detail-block"><strong>詞性家族：</strong>${escapeHtml(card.word_family)}</div>` : ""}
-          ${card.confusable_words ? `<div class="detail-block mark-red"><strong>易混淆字對比：</strong>${escapeHtml(card.confusable_words)}</div>` : ""}
-          ${card.handwritten_note ? `<div class="detail-block"><strong>筆記補充：</strong>${escapeHtml(card.handwritten_note)}</div>` : ""}
-          ${
-            card.context_sentence
-              ? `<div class="detail-block">
-                   <strong>原題例句：</strong>${escapeHtml(card.context_sentence)}
-                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence()">朗讀</button>
-                 </div>`
-              : ""
-          }
-          ${
-            card.essay_template
-              ? `<div class="detail-block mark-green">
-                   <strong>作文萬用句型：</strong>${escapeHtml(card.essay_template)}
-                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardEssay()">朗讀</button>
-                 </div>`
-              : ""
-          }
-          ${card.synonyms ? `<div class="detail-block"><strong>同義字：</strong>${escapeHtml(card.synonyms)}</div>` : ""}
-
-          <div class="rating-grid">
-            <button class="rate-btn rate-1" type="button" onclick="submitCardRating(1)">1. 忘記<small>${escapeHtml(previews[1])}</small></button>
-            <button class="rate-btn rate-2" type="button" onclick="submitCardRating(2)">2. 模糊<small>${escapeHtml(previews[2])}</small></button>
-            <button class="rate-btn rate-3" type="button" onclick="submitCardRating(3)">3. 記得<small>${escapeHtml(previews[3])}</small></button>
-            <button class="rate-btn rate-4" type="button" onclick="submitCardRating(4)">4. 超熟<small>${escapeHtml(previews[4])}</small></button>
-          </div>
-        </div>
-      `
-      }
-    </div>
-  `;
-}
-
-window.speakCardTerm = () => {
-  const card = state.dueCards[state.currentDueIndex];
-  if (card) speakEnglish(card.term);
-};
-
-window.speakCardSentence = () => {
-  const card = state.dueCards[state.currentDueIndex];
-  if (card && card.context_sentence) speakEnglish(card.context_sentence);
-};
-
-window.speakCardEssay = () => {
-  const card = state.dueCards[state.currentDueIndex];
-  if (card && card.essay_template) {
-    const englishPart = card.essay_template.split("（")[0];
-    speakEnglish(englishPart);
-  }
-};
-
-window.revealAnswer = () => {
-  state.isRevealed = true;
-  renderReviewStage();
-};
-
-window.submitCardRating = async (rating) => {
-  const card = state.dueCards[state.currentDueIndex];
-  if (!card) return;
-  const res = await fetch(`/api/cards/${card.id}/review`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ rating }),
-  });
-  const data = await res.json();
-  updateStatsUI(data.stats);
-
-  if (rating === 1) {
-    state.dueCards.push(data.card);
-  }
-  state.currentDueIndex += 1;
-  state.isRevealed = false;
-  renderReviewStage();
-};
-
-window.openCurrentNoteModal = () => {
-  const card = state.dueCards[state.currentDueIndex];
-  if (card && card.notes) showNotesModal(card.term, card.notes);
-};
-
 /* ---------- LIBRARY TAB ---------- */
 async function loadLibrary() {
   const q = $("searchInput").value.trim();
   const tag = $("libraryTagFilter").value;
-  const errReason = $("libraryErrorFilter") ? $("libraryErrorFilter").value : "";
   const famFilter = $("libraryFamiliarityFilter") ? $("libraryFamiliarityFilter").value : "all";
   const data = VocabStore.queryCards({
     q,
@@ -652,8 +482,6 @@ async function loadLibrary() {
   });
   updateStatsUI(data.stats);
   const cards = data.cards || [];
-  $("ungradedCount").textContent = 0;
-  $("enrichBanner").classList.add("hidden");
   renderLibrary(cards);
 }
 
@@ -677,7 +505,7 @@ function renderLibrary(cards) {
           ${c.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${c.encounter_count} 次</span>` : `<span class="stamp stamp-neutral">${escapeHtml(c.source_tags || "未分類")}</span>`}
         </div>
         <div class="vocab-card-badges">
-          ${strategyStampHtml(c.ceec_level, c.study_strategy)}
+          ${strategyStampHtml(c.ceec_level, c.study_strategy, c.ceec_level_source)}
           ${c.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
           <span class="stamp ${c.last_rating ? `rate-${c.last_rating}` : "stamp-neutral"}">${escapeHtml(
             { 1: "熟悉度：忘記", 2: "熟悉度：模糊", 3: "熟悉度：記得", 4: "熟悉度：超熟" }[c.last_rating] || "尚未標記"
@@ -721,99 +549,6 @@ window.deleteLibraryCard = async (id) => {
   showToast("已刪除單字卡");
   loadLibrary();
 };
-
-/* ---------- ANALYTICS & CHEAT SHEET TAB ---------- */
-async function loadWeaknessAnalytics() {
-  const res = await fetch("/api/analytics/weakness");
-  const data = await res.json();
-
-  $("weaknessInsight").textContent = data.insight || "尚未累積錯題統計";
-
-  $("errorBreakdownBars").innerHTML = (data.error_breakdown || [])
-    .map(
-      (b) => `
-      <div class="breakdown-row" onclick="jumpToLibraryError('${escapeHtml(b.reason)}')">
-        <div class="breakdown-label-row">
-          <span>${escapeHtml(b.reason)}</span>
-          <span>${b.count} 筆 (${b.percentage}%)</span>
-        </div>
-        <div class="bar-track">
-          <div class="bar-fill" style="width:${b.percentage}%"></div>
-        </div>
-      </div>`
-    )
-    .join("");
-
-  $("levelPills").innerHTML = (data.level_breakdown || []).length
-    ? data.level_breakdown
-        .map((l) => `<span class="stamp stamp-basic">${escapeHtml(l.level)}：${l.count} 個</span>`)
-        .join("")
-    : `<span class="hint">尚無分級統計</span>`;
-
-  const stubbornEl = $("stubbornList");
-  if (!data.stubborn_cards || !data.stubborn_cards.length) {
-    stubbornEl.innerHTML = `<div class="empty-state" style="padding:20px;"><p>目前沒有高頻錯題</p><span>複習按「忘記」或重複出現的單字會顯示在這裡</span></div>`;
-  } else {
-    stubbornEl.innerHTML = data.stubborn_cards
-      .map(
-        (c) => `
-        <div class="stubborn-item">
-          <div>
-            <strong>${escapeHtml(c.term)}</strong>
-            <div style="font-size:0.82rem;color:var(--ink-muted);">${escapeHtml(c.meaning_zh)}</div>
-          </div>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
-            <span class="stamp stamp-spell">標記 ${c.encounter_count} 次</span>
-            <span class="stamp stamp-essay">忘記 ${c.lapses} 次</span>
-          </div>
-        </div>`
-      )
-      .join("");
-  }
-}
-
-window.jumpToLibraryError = (reason) => {
-  $("libraryErrorFilter").value = reason;
-  switchTab("library");
-};
-
-async function loadCheatSheet() {
-  const res = await fetch("/api/cheat-sheet?limit=30");
-  const data = await res.json();
-  const grid = $("cheatSheetGrid");
-  let cards = data.cards || [];
-  const famFilter = $("libraryFamiliarityFilter") ? $("libraryFamiliarityFilter").value : "all";
-  if (famFilter === "unmarked") {
-    cards = cards.filter((c) => !c.last_rating);
-  } else if (["1", "2", "3", "4"].includes(famFilter)) {
-    const target = Number(famFilter);
-    cards = cards.filter((c) => c.last_rating === target);
-  }
-  $("cheatSheetMeta").textContent = `收錄 ${cards.length} 個優先考點｜產出時間：${new Date().toLocaleString("zh-TW")}`;
-
-  if (!cards.length) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><p>單字庫目前是空的</p><span>存入單字後就會自動生成考前 30 分鐘急救精華單</span></div>`;
-    return;
-  }
-
-  grid.innerHTML = cards
-    .map(
-      (c, i) => `
-      <div class="cheat-item">
-        <div class="cheat-item-head">
-          <span class="cheat-term">${i + 1}. ${escapeHtml(c.term)} <small style="font-weight:500;color:var(--ink-muted);">${escapeHtml(c.pos)}</small></span>
-          <span style="font-size:0.75rem;color:var(--red);font-weight:700;">${escapeHtml(c.ceec_level || '')} 錯${c.encounter_count}/忘${c.lapses}</span>
-        </div>
-        <div style="color:var(--navy);font-weight:700;">${escapeHtml(c.meaning_zh)}</div>
-        ${c.study_strategy ? `<div style="font-size:0.78rem;color:var(--ink-muted);">策略：${escapeHtml(c.study_strategy)}</div>` : ""}
-        ${c.secondary_meaning ? `<div><strong>僻義：</strong>${escapeHtml(c.secondary_meaning)}</div>` : ""}
-        ${c.confusable_words ? `<div><strong>對比：</strong>${escapeHtml(c.confusable_words)}</div>` : ""}
-        ${c.word_family ? `<div><strong>家族：</strong>${escapeHtml(c.word_family)}</div>` : ""}
-        ${c.handwritten_note ? `<div style="color:var(--ink-muted);">筆記：${escapeHtml(c.handwritten_note)}</div>` : ""}
-      </div>`
-    )
-    .join("");
-}
 
 /* ---------- NOTES TAB ---------- */
 async function loadNotes() {
@@ -878,7 +613,6 @@ function bindEvents() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  if ($("syncInfoBtn")) $("syncInfoBtn").addEventListener("click", () => switchTab("notes"));
   $("cameraInput").addEventListener("change", (e) => handleImageSelected(e.target.files[0]));
   $("fileInput").addEventListener("change", (e) => handleImageSelected(e.target.files[0]));
 
@@ -903,8 +637,9 @@ function bindEvents() {
       context_sentence: "",
       cloze_sentence: "",
       synonyms: "",
-      ceec_level: "Level 3",
-      study_strategy: "必須會拼寫（應付中譯英與作文）",
+      ceec_level: "",
+      ceec_level_source: "",
+      study_strategy: "",
       secondary_meaning: "",
       word_family: "",
       confusable_words: "",
@@ -916,12 +651,9 @@ function bindEvents() {
     renderExtractedItems();
   });
 
-  if ($("reviewTagFilter")) $("reviewTagFilter").addEventListener("change", loadDueCards);
-  if ($("reloadDueBtn")) $("reloadDueBtn").addEventListener("click", loadDueCards);
 
   $("searchInput").addEventListener("input", loadLibrary);
   $("libraryTagFilter").addEventListener("change", loadLibrary);
-  if ($("libraryErrorFilter")) $("libraryErrorFilter").addEventListener("change", loadLibrary);
   if ($("libraryFamiliarityFilter")) $("libraryFamiliarityFilter").addEventListener("change", loadLibrary);
   document.querySelectorAll(".filter-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
@@ -932,91 +664,14 @@ function bindEvents() {
     });
   });
 
-  $("enrichMissingBtn").addEventListener("click", async () => {
-    const btn = $("enrichMissingBtn");
-    btn.disabled = true;
-    btn.textContent = "補齊分級中...";
-    try {
-      const res = await fetch("/api/cards/enrich-missing", { method: "POST" });
-      const data = await res.json();
-      showToast(`已補齊 ${data.updated_count} 筆單字的大考分級與策略`);
-      loadLibrary();
-    } catch {
-      showToast("補齊失敗，請稍後再試");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "自動補齊分級與考點";
-    }
-  });
-
-  if ($("refreshAnalyticsBtn")) $("refreshAnalyticsBtn").addEventListener("click", loadWeaknessAnalytics);
-  if ($("generateCheatSheetBtn")) $("generateCheatSheetBtn").addEventListener("click", loadCheatSheet);
-  if ($("printCheatSheetBtn")) $("printCheatSheetBtn").addEventListener("click", () => window.print());
-
   $("closeModalBtn").addEventListener("click", closeModal);
   $("modalBackdrop").addEventListener("click", closeModal);
 
-  document.addEventListener("keydown", (e) => {
-    const reviewEl = $("tab-review");
-    const reviewVisible = reviewEl && reviewEl.classList.contains("active");
-    if (!reviewVisible || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    if (e.code === "Space" && !state.isRevealed && state.dueCards[state.currentDueIndex]) {
-      e.preventDefault();
-      revealAnswer();
-    } else if (state.isRevealed && ["1", "2", "3", "4"].includes(e.key)) {
-      submitCardRating(Number(e.key));
-    }
-  });
-}
-
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
 bindEvents();
-fetchStatus();
 
-async function loadHomeGoogleAuth() {
-  try {
-    if (false) { const res = await fetch("/api/me");
-    if (!res.ok) return;
-    const data = await res.json();
-    const statusEl = $("homeGoogleStatus");
-    const loginBtn = $("homeGoogleLoginBtn");
-    const logoutBtn = $("homeGoogleLogoutBtn");
-    const authGate = $("homeAuthGate");
-    const workspaceEls = document.querySelectorAll(".stats-strip, .nav-tabs, .main-content, .bottom-nav");
-    if (!statusEl || !loginBtn || !logoutBtn) return;
-
-    if (data.google_oauth_enabled && !data.logged_in) {
-      if (authGate) authGate.classList.remove("hidden");
-      workspaceEls.forEach((el) => el.classList.add("hidden"));
-      statusEl.textContent = "";
-      loginBtn.classList.remove("hidden");
-      logoutBtn.classList.add("hidden");
-      return;
-    }
-
-    if (authGate) authGate.classList.add("hidden");
-    workspaceEls.forEach((el) => el.classList.remove("hidden"));
-
-    if (data.logged_in && data.user) {
-      VocabStore.init(data.user.email);
-      updateStatsUI(VocabStore.getStats());
-      statusEl.textContent = data.user.email;
-      loginBtn.classList.add("hidden");
-      logoutBtn.classList.remove("hidden");
-    } else {
-      VocabStore.init("guest");
-      updateStatsUI(VocabStore.getStats());
-      statusEl.textContent = "";
-      loginBtn.classList.add("hidden");
-      logoutBtn.classList.add("hidden");
-    }
-  }
-  } catch {
-    // ignore
-  }
+document.addEventListener("DOMContentLoaded", () => {
   VocabStore.init("guest");
   updateStatsUI(VocabStore.getStats());
   const keyInput = $("staticApiKeyInput");
@@ -1025,16 +680,6 @@ async function loadHomeGoogleAuth() {
     $("saveStaticApiKeyBtn").addEventListener("click", () => {
       localStorage.setItem("gsat_gemini_api_key", (keyInput?.value || "").trim());
       showToast("Gemini API Key 已儲存於此瀏覽器");
-    });
-  }
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  loadHomeGoogleAuth();
-  if ($("homeGoogleLogoutBtn")) {
-    $("homeGoogleLogoutBtn").addEventListener("click", async () => {
-      await fetch("/auth/google/logout", { method: "POST" });
-      window.location.reload();
     });
   }
 });

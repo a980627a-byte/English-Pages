@@ -31,9 +31,9 @@ function showToast(msg) {
   showToast._timer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
-function strategyStampHtml(level, strategy) {
+function strategyStampHtml(level, strategy, source) {
   if (!level && !strategy) return `<span class="stamp stamp-neutral">未分級</span>`;
-  const label = [level, strategy].filter(Boolean).join(" · ");
+  const label = [level, source === "inferred" ? "推測" : "", strategy].filter(Boolean).join(" · ");
   const upper = (level || "").toUpperCase();
   let cls = "stamp-basic";
   if (upper.includes("5") || upper.includes("6")) {
@@ -112,7 +112,7 @@ function renderReviewStage() {
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <span class="stamp stamp-basic">${state.currentIndex + 1} / ${state.cards.length}</span>
           ${familiarityBadge}
-          ${strategyStampHtml(card.ceec_level, card.study_strategy)}
+          ${strategyStampHtml(card.ceec_level, card.study_strategy, card.ceec_level_source)}
           ${card.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
           ${card.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${card.encounter_count} 次</span>` : ""}
         </div>
@@ -308,26 +308,7 @@ function setupKeyboardShortcuts() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  try {
-    if (false) { const meRes = await fetch("/api/me");
-    if (meRes.ok) {
-      const me = await meRes.json();
-      if (me.google_oauth_enabled && !me.logged_in) {
-        $("reviewStage").innerHTML = `
-          <div class="card review-card empty-state">
-            <p>請先使用 Google 帳號登入</p>
-            <span>登入後即可複習自己單字庫內的單字。</span>
-            <div style="margin-top:14px;">
-              <a class="btn btn-primary btn-sm" href="/auth/google/login" style="text-decoration:none;">使用 Google 帳號登入</a>
-            </div>
-          </div>`;
-        return;
-      }
-      VocabStore.init("guest"); } VocabStore.init("guest");
-    }
-  } catch {
-    // ignore
-  }
+  VocabStore.init("guest");
   $("reviewTagFilter").addEventListener("change", loadReviewCards);
   $("reviewFamiliarityFilter").addEventListener("change", loadReviewCards);
   $("reloadReviewBtn").addEventListener("click", loadReviewCards);

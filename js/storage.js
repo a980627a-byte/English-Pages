@@ -96,7 +96,10 @@ window.VocabStore = (() => {
         }
         existing.context_sentence = existing.context_sentence || (item.context_sentence || "").trim();
         existing.synonyms = existing.synonyms || (item.synonyms || "").trim();
-        existing.ceec_level = existing.ceec_level || (item.ceec_level || "").trim();
+        if (existing.ceec_level_source !== "manual" && item.ceec_level) {
+          existing.ceec_level = item.ceec_level.trim();
+          existing.ceec_level_source = (item.ceec_level_source || "").trim();
+        }
         existing.study_strategy = existing.study_strategy || (item.study_strategy || "").trim();
         existing.secondary_meaning = existing.secondary_meaning || (item.secondary_meaning || "").trim();
         existing.word_family = existing.word_family || (item.word_family || "").trim();
@@ -120,6 +123,7 @@ window.VocabStore = (() => {
           cloze_sentence: (item.cloze_sentence || "").trim(),
           synonyms: (item.synonyms || "").trim(),
           ceec_level: (item.ceec_level || "").trim(),
+          ceec_level_source: (item.ceec_level_source || "").trim(),
           study_strategy: (item.study_strategy || "").trim(),
           secondary_meaning: (item.secondary_meaning || "").trim(),
           word_family: (item.word_family || "").trim(),
