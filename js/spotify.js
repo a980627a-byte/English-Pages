@@ -6,6 +6,7 @@ const SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state";
 
 const SpotifyResume = (() => {
   let wasPlaying = false;
+  let lastPlayingAt = 0;
 
   function enabled() {
     return localStorage.getItem("spotify_resume_enabled") !== "0";
@@ -109,13 +110,16 @@ const SpotifyResume = (() => {
 
   // 朗讀開始前呼叫：記住是否正在播放
   async function beforeSpeech() {
+    if (!enabled() || !connected()) { wasPlaying = false; return; }
+    // 剛續播還沒恢復時，短時間內先沿用「有在播」的判斷，避免點太快被誤判
+    if (Date.now() - lastPlayingAt < 15000) { wasPlaying = true; return; }
     wasPlaying = false;
-    if (!enabled() || !connected()) return;
     try {
       const res = await api("/me/player");
       if (!res || res.status === 204 || !res.ok) return;
       const data = await res.json();
       wasPlaying = Boolean(data.is_playing);
+      if (wasPlaying) lastPlayingAt = Date.now();
     } catch {}
   }
 
@@ -123,6 +127,7 @@ const SpotifyResume = (() => {
   async function afterSpeech() {
     if (!enabled() || !connected() || !wasPlaying) return;
     wasPlaying = false;
+    lastPlayingAt = Date.now();
     try {
       await api("/me/player/play", "PUT");
     } catch {}
