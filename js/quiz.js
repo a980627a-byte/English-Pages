@@ -16,12 +16,22 @@ function duckMusic(on) {
     if (navigator.audioSession) navigator.audioSession.type = on ? "transient" : "auto";
   } catch {}
 }
-function speakEnglish(text) {
+
+async function waitSpotifyCheck() {
+  if (!window.SpotifyResume) return;
+  await Promise.race([
+    SpotifyResume.beforeSpeech(),
+    new Promise((r) => setTimeout(r, 800)),
+  ]);
+}
+if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
+async function speakEnglish(text) {
   if (!text || !("speechSynthesis" in window)) return;
   const token = ++speakToken;
-  if (window.SpotifyResume) SpotifyResume.beforeSpeech();
+  await waitSpotifyCheck();
+  if (token !== speakToken) return;
   duckMusic(true);
-  window.speechSynthesis.cancel();
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = "en-US";
   utter.rate = 0.92;

@@ -48,11 +48,21 @@ function duckMusic(on) {
     if (navigator.audioSession) navigator.audioSession.type = on ? "transient" : "auto";
   } catch {}
 }
-function speakUtterances(list) {
+
+async function waitSpotifyCheck() {
+  if (!window.SpotifyResume) return;
+  await Promise.race([
+    SpotifyResume.beforeSpeech(),
+    new Promise((r) => setTimeout(r, 800)),
+  ]);
+}
+if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
+async function speakUtterances(list) {
   const token = ++speakToken;
-  if (window.SpotifyResume) SpotifyResume.beforeSpeech();
+  await waitSpotifyCheck();
+  if (token !== speakToken) return;
   duckMusic(true);
-  window.speechSynthesis.cancel();
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
       const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
