@@ -133,6 +133,12 @@ const SpotifyResume = (() => {
     } catch {}
   }
 
-  return { enabled, setEnabled, connected, connect, handleCallback, beforeSpeech, afterSpeech };
+  // 朗讀一開始就先送續播指令排隊，唸完音樂馬上接回來
+  async function resumeEarly() {
+    if (!enabled() || !connected() || !wasPlaying) return;
+    try { await api("/me/player/play", "PUT"); } catch {}
+  }
+
+  return { enabled, setEnabled, connected, connect, handleCallback, beforeSpeech, afterSpeech, resumeEarly };
 })();
 window.SpotifyResume = SpotifyResume;

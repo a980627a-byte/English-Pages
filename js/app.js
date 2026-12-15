@@ -66,7 +66,9 @@ async function speakUtterances(list) {
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
       const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
-      utter.onend = restore;
+      utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
+      utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
+  utter.onend = restore;
       utter.onerror = restore;
     }
     window.speechSynthesis.speak(utter);

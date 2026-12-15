@@ -36,6 +36,7 @@ async function speakEnglish(text) {
   utter.lang = "en-US";
   utter.rate = 0.92;
   const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
+  utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
   utter.onend = restore;
   utter.onerror = restore;
   window.speechSynthesis.speak(utter);
