@@ -253,14 +253,6 @@ function renderExtractedItems() {
             <input type="text" value="${escapeHtml(item.study_strategy || '')}" oninput="updateExtractField(${idx}, 'study_strategy', this.value)" />
           </div>
           <div class="full">
-            <span class="field-label">標記錯因</span>
-            <div class="reason-row">
-              ${ERROR_REASONS.map(
-                (r) => `<button type="button" class="reason-chip ${item.error_reason === r ? "active" : ""}" onclick="setExtractErrorReason(${idx}, '${r}')">${r}</button>`
-              ).join("")}
-            </div>
-          </div>
-          <div class="full">
             <span class="field-label">熟詞僻義（學測常考冷門意思）</span>
             <input type="text" value="${escapeHtml(item.secondary_meaning || '')}" oninput="updateExtractField(${idx}, 'secondary_meaning', this.value)" />
           </div>
@@ -383,7 +375,6 @@ async function runExtraction() {
    - \`collocations\`：列出該單字最常見的大考高頻搭配詞（1–3 組），依「英文搭配詞 中文」順序（例如 \`be exhausted by 因…筋疲力盡 / adapt to 適應\`）。
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
-   - \`error_reason\`：推測或標註最可能的錯因（五選一：\`單字完全不認識\`、\`背過但忘記意思\`、\`介系詞片語背錯\`、\`看錯詞性\`、\`長難句結構看不懂\`）。
 6. 若圖片中完全沒有手寫標記或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
