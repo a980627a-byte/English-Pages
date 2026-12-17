@@ -518,6 +518,83 @@ async function saveBatchCards() {
   }
 }
 
+async function generateCardFromWord() {
+  const input = $("manualWordInput");
+  const word = (input?.value || "").trim();
+  if (!word) {
+    showToast("請先輸入英文單字或片語");
+    return;
+  }
+  const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
+  if (!apiKey) {
+    showToast("請先設定並儲存 Gemini API Key");
+    return;
+  }
+  const btn = $("manualWordAddBtn");
+  btn.disabled = true;
+  btn.textContent = "生成中...";
+  try {
+    const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。使用者輸入了一個英文單字或片語：「${word}」，請為它生成一張跟拍照辨識完全一樣欄位的單字卡，並遵守以下規則：
+1. **動詞一律輸出原形（base form）**：不論輸入是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
+2. \`meaning_zh\` 放核心中文解釋；\`handwritten_note\` 專門補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複中文意思。
+3. **例句全部都要附上中文翻譯**：
+   - \`context_sentence\`：補充一句該單字在學測程度最常考的道地英文例句，格式：\`補充例句：Regular exercise takes effect gradually.（規律運動會逐漸產生效果。）\`
+   - \`cloze_sentence\`：將上述例句中對應的目標單字/片語替換成 \`_____\`，**同樣必須附上完整中文翻譯**（格式：\`英文挖空句（中文翻譯）\`）。
+4. **自動補完學測考點網（極重要）**：
+   - \`ceec_level\`：標出大考中心詞彙參考分級（請統一輸出 \`Level 1\`、\`Level 2\`、\`Level 3\`、\`Level 4\`、\`Level 5\`、\`Level 6\` 或 \`常用片語\`）。
+   - \`study_strategy\`：
+     - 若為 \`Level 3\` 或 \`Level 4\` 核心字，必須標記為「必須會拼寫（應付中譯英與作文）」。
+     - 若為 \`Level 5\` 或 \`Level 6\` 進階字，必須標記為「閱讀看懂即可」。
+     - 若為 \`Level 1\` 或 \`Level 2\`，標記為「基礎必熟」。
+     - 若為 \`常用片語\`，標記為「必須會拼寫與介系詞搭配」。
+   - \`secondary_meaning\`：若此字在學測常考「熟詞僻義」（如 address=處理/演講、harbor=心懷、coin=創造新詞），請務必寫出！
+   - \`polysemy\`：重要一字多義，單字和片語都要檢查。若此單字或片語在學測程度有多個重要、可能會考的意思，請列出最多 3 個，單字每個標詞性，格式如「n. 書本；v. 預訂」；片語直接列意思，如 call for 列「需要、要求；去接人、領取；號召、呼籲」，take off 列「起飛；脫下；突然走紅」。只有一個意思就留空，不要硬湊，也不要跟 meaning_zh 和 secondary_meaning 重複。
+   - \`word_family\`：列出詞性家族，請務必依「英文 詞性 中文」順序（例如 \`vague (adj.) 模糊的 / vaguely (adv.) 模糊地\`）。
+   - \`confusable_words\`：若有形近或易混淆字（如 adapt/adopt/adept），請務必依「英文 詞性 中文」順序列出對比與口訣（例如 \`adapt (v.) 適應 vs. adopt (v.) 領養、採用 vs. adept (adj.) 熟練的\`）。
+   - \`collocations\`：列出該單字最常見的大考高頻搭配詞（1–3 組），依「英文搭配詞 中文」順序（例如 \`be exhausted by 因…筋疲力盡 / adapt to 適應\`）。
+   - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
+   - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
+請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+    const candidateModels = ["gemini-3.5-flash-lite"];
+    let gData = null;
+    let lastErr = "Gemini API 呼叫失敗";
+    for (const modelName of candidateModels) {
+      const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: { responseMimeType: "application/json" },
+        }),
+      });
+      const body = await gRes.json();
+      if (gRes.ok) {
+        gData = body;
+        break;
+      }
+      lastErr = body.error?.message || `HTTP ${gRes.status}`;
+    }
+    if (!gData) throw new Error(lastErr);
+    const rawText = gData.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    const data = JSON.parse(rawText);
+    const items = (data.items || []).map((item) => applyCeecLevel({ ...item, _selected: true }));
+    if (!items.length) throw new Error("生成不到這個單字，請檢查拼字");
+    state.currentImageDataUrl = "";
+    state.currentImageDataUrls = [];
+    state.extractedItems = items;
+    $("extractSummary").textContent = data.summary || "已生成，請確認大考分級後存入單字庫：";
+    renderExtractedItems();
+    switchTab("capture");
+    input.value = "";
+    showToast(`已生成 ${items.length} 張單字卡，請核對後存入`);
+  } catch (err) {
+    showToast("生成錯誤：" + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "加入";
+  }
+}
+
 /* ---------- LIBRARY TAB ---------- */
 async function loadLibrary() {
   const q = $("searchInput").value.trim();
@@ -702,6 +779,10 @@ function bindEvents() {
   });
 
 
+  $("manualWordAddBtn").addEventListener("click", generateCardFromWord);
+  $("manualWordInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") generateCardFromWord();
+  });
   $("searchInput").addEventListener("input", loadLibrary);
   $("libraryTagFilter").addEventListener("change", loadLibrary);
   if ($("libraryFamiliarityFilter")) $("libraryFamiliarityFilter").addEventListener("change", loadLibrary);
