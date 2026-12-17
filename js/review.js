@@ -264,9 +264,12 @@ window.speakCardField = (field) => {
     showToast("此瀏覽器不支援語音朗讀");
     return;
   }
+  // 朗讀不唸詞性：拿掉所有詞性標記（縮寫與中文），顯示文字不變
   const cleaned = String(card[field])
-    .replace(/\(\s*(?:adj|adv|n|v|vt|vi|prep|conj|pron|interj|art|aux|num|pl|abbr)\.?\s*\)/gi, " ")
-    .replace(/\b(?:vs|adj|adv|vt|vi|prep|conj|pron)\./gi, " ");
+    .replace(/[（(]\s*(?:adj|adv|n|v|vt|vi|prep|conj|pron|interj|art|aux|num|pl|abbr|phr|idm)\.?\s*[）)]/gi, " ")
+    .replace(/\b(?:vs|adj|adv|vt|vi|prep|conj|pron|interj|art|aux|num|pl|abbr|phr|idm|n|v)\./gi, " ")
+    .replace(/[（(]\s*(?:名詞|動詞|形容詞|副詞|介系詞|連接詞|代名詞|感嘆詞|冠詞|助動詞|片語)\s*[）)]/g, " ")
+    .replace(/(?:^|[；;、，,／/\s])(?:名詞|動詞|形容詞|副詞|介系詞|連接詞|代名詞|感嘆詞|冠詞|助動詞)(?=[：:、，,\s]|$)/g, " ");
   const parts = cleaned.match(/[A-Za-z][A-Za-z\s'-]*|[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g);
   if (!parts || !parts.length) return;
 
