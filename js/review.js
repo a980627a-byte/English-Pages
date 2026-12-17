@@ -67,16 +67,30 @@ async function speakUtterances(list) {
   if (token !== speakToken) return;
   duckMusic(true);
   if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
+  let restored = false;
+  const restore = () => {
+    if (restored || token !== speakToken) return;
+    restored = true;
+    duckMusic(false);
+    if (window.SpotifyResume) SpotifyResume.afterSpeech();
+  };
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
-      const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
+      // 最後一小段一開始唸就送續播，音樂在朗讀快結束時就接回來
       utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
-      utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
-  utter.onend = restore;
+      utter.onend = restore;
       utter.onerror = restore;
     }
     window.speechSynthesis.speak(utter);
   });
+  // 保險：iPhone 多段朗讀有時不觸發最後一段的結束事件，定時確認唸完就續播
+  const startedAt = Date.now();
+  const watchdog = setInterval(() => {
+    if (token !== speakToken || restored) { clearInterval(watchdog); return; }
+    const busy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (!busy && Date.now() - startedAt > 1000) { clearInterval(watchdog); restore(); }
+    if (Date.now() - startedAt > 120000) clearInterval(watchdog);
+  }, 300);
 }
 
 function speakEnglish(text) {

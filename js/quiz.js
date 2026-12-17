@@ -35,11 +35,24 @@ async function speakEnglish(text) {
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = "en-US";
   utter.rate = 0.92;
-  const restore = () => { if (token === speakToken) { duckMusic(false); if (window.SpotifyResume) SpotifyResume.afterSpeech(); } };
+  let restored = false;
+  const restore = () => {
+    if (restored || token !== speakToken) return;
+    restored = true;
+    duckMusic(false);
+    if (window.SpotifyResume) SpotifyResume.afterSpeech();
+  };
   utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
   utter.onend = restore;
   utter.onerror = restore;
   window.speechSynthesis.speak(utter);
+  const startedAt = Date.now();
+  const watchdog = setInterval(() => {
+    if (token !== speakToken || restored) { clearInterval(watchdog); return; }
+    const busy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (!busy && Date.now() - startedAt > 1000) { clearInterval(watchdog); restore(); }
+    if (Date.now() - startedAt > 120000) clearInterval(watchdog);
+  }, 300);
 }
 window.speakQuizWord = speakEnglish;
 

@@ -131,6 +131,8 @@ const SpotifyResume = (() => {
     try {
       await api("/me/player/play", "PUT");
     } catch {}
+    // 保險補送一次，避免指令送到時 Spotify 還沒準備好被吃掉
+    setTimeout(() => { api("/me/player/play", "PUT").catch(() => {}); }, 1000);
   }
 
   // 朗讀一開始就先送續播指令排隊，唸完音樂馬上接回來
