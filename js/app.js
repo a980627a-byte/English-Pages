@@ -1,5 +1,7 @@
 const state = {
   selectedBlob: null,
+  selectedBlobs: [],
+  currentImageDataUrls: [],
   selectedFileName: "",
   currentSourceTag: "歷屆學測",
   extractedItems: [],
@@ -207,13 +209,23 @@ async function compressImage(file) {
 
 async function handleImageSelected(file) {
   if (!file) return;
+  await handleImagesSelected([file]);
+}
+
+async function handleImagesSelected(files) {
+  const list = Array.from(files || []).slice(0, 2);
+  if (!list.length) return;
   try {
-    const compressed = await compressImage(file);
-    state.selectedBlob = compressed.blob;
-    state.selectedFileName = file.name || "note.jpg";
-    $("previewImg").src = compressed.dataUrl;
+    const compressedList = [];
+    for (const file of list) compressedList.push(await compressImage(file));
+    state.selectedBlobs = compressedList.map((c) => c.blob);
+    state.selectedBlob = state.selectedBlobs[0];
+    state.selectedFileName = list.map((f) => f.name || "note.jpg").join("、");
+    $("previewImg").src = compressedList[0].dataUrl;
     $("previewBox").classList.remove("hidden");
-    $("imageMeta").textContent = `${state.selectedFileName}（${compressed.width}×${compressed.height}，${Math.round(compressed.blob.size / 1024)} KB）`;
+    $("imageMeta").textContent = list.length > 1
+      ? `已選 2 張圖片（同一大題兩頁，合併辨識）：${state.selectedFileName}`
+      : `${state.selectedFileName}（${compressedList[0].width}×${compressedList[0].height}，${Math.round(compressedList[0].blob.size / 1024)} KB）`;
     $("extractBtn").disabled = false;
   } catch (err) {
     showToast("讀取圖片失敗：" + err.message);
@@ -365,18 +377,21 @@ async function runExtraction() {
   btn.textContent = "壓縮並辨識筆記中...";
 
   try {
-    const rawBlob = state.selectedBlob;
-    state.currentImageDataUrl = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result || "");
-      reader.onerror = () => resolve("");
-      reader.readAsDataURL(rawBlob);
-    });
-    const base64Img = String(state.currentImageDataUrl || "").split(",")[1] || "";
-    const imgMime = rawBlob.type || "image/jpeg";
+    const rawBlobs = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs : [state.selectedBlob];
+    state.currentImageDataUrls = [];
+    for (const rawBlob of rawBlobs) {
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result || "");
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(rawBlob);
+      });
+      state.currentImageDataUrls.push(dataUrl);
+    }
+    state.currentImageDataUrl = state.currentImageDataUrls[0] || "";
     const customHint = ($("customHintInput")?.value || "").trim();
     const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。
-請仔細觀察這張學測英文考卷、模考題本或筆記照片，並遵守以下規則：
+${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請把兩頁合併成一份內容一起看，跨頁的文章、題目與標記要連起來理解，結果合併成一份清單，同一個單字不要重複列。" : ""}請仔細觀察這張學測英文考卷、模考題本或筆記照片，並遵守以下規則：
 1. **有紅筆標記的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏任何一個）**：不論該單字或片語出現在印刷文章中，還是手寫在空白處、邊欄、題號旁、選項旁的補充單字，只要有任何紅筆痕跡（紅筆畫底線、紅筆圈起來、紅筆打勾／打星號、紅筆箭頭、紅筆重點符號、或紅筆手寫的英文／中文翻譯筆記），**務必逐一完整擷取，一個都不能漏**。其他螢光筆或藍筆明顯標記的單字也一併擷取；沒有任何標記的普通印刷單字則不要抓。
 2. 若使用者在某字旁邊寫了紅字或手寫中文意思，請將該中文意思經過判斷與整理後，直接作為核心中文解釋放入 \`meaning_zh\`（例如 \`因…筋疲力盡\`）；\`handwritten_note\` 則專門用來補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複抄寫紅字中文。
 3. **動詞一律輸出原形（base form）**：不論照片中是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
@@ -415,7 +430,7 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }, { inline_data: { mime_type: imgMime, data: base64Img } }] }],
+          contents: [{ parts: [{ text: promptText }, ...state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))] }],
           generationConfig: { responseMimeType: "application/json" },
         }),
       });
@@ -461,19 +476,22 @@ async function saveBatchCards() {
   btn.disabled = true;
   try {
     const tag = $("sourceTagInput").value.trim() || state.currentSourceTag;
-    const savedNote = state.currentImageDataUrl
-      ? await VocabStore.saveNote({
-          image_url: state.currentImageDataUrl,
-          source_tag: tag,
-          card_count: selected.length,
-        })
-      : null;
+    const savedNotes = [];
+    for (const imageUrl of (state.currentImageDataUrls && state.currentImageDataUrls.length ? state.currentImageDataUrls : [state.currentImageDataUrl])) {
+      if (!imageUrl) continue;
+      savedNotes.push(await VocabStore.saveNote({
+        image_url: imageUrl,
+        source_tag: tag,
+        card_count: selected.length,
+      }));
+    }
     const itemsWithNotes = selected.map((it) => applyCeecLevel(it)).map((it) => ({
       ...it,
-      notes: savedNote ? [savedNote] : [],
+      notes: savedNotes,
     }));
     const data = VocabStore.saveBatch(itemsWithNotes, tag);
     state.currentImageDataUrl = "";
+    state.currentImageDataUrls = [];
     updateStatsUI(data.stats);
     showToast(`已新增 ${data.created_count} 筆、合併重複 ${data.merged_count} 筆`);
     state.extractedItems = [];
@@ -632,7 +650,7 @@ function bindEvents() {
   });
 
   $("cameraInput").addEventListener("change", (e) => handleImageSelected(e.target.files[0]));
-  $("fileInput").addEventListener("change", (e) => handleImageSelected(e.target.files[0]));
+  $("fileInput").addEventListener("change", (e) => handleImagesSelected(e.target.files));
 
   document.querySelectorAll(".tag-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
