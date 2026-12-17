@@ -118,6 +118,13 @@ function lookupCeecLevel(term) {
 }
 function applyCeecLevel(item) {
   if (item.ceec_level_source === "manual") return item;
+  const termText = String(item.term || "").trim();
+  if (item.ceec_level === "常用片語" || /\s/.test(termText)) {
+    item.ceec_level = "常用片語";
+    item.ceec_level_source = "phrase";
+    item.study_strategy = "必須會拼寫與介系詞搭配";
+    return item;
+  }
   const level = lookupCeecLevel(item.term);
   if (level) {
     item.ceec_level = `Level ${level}`;
@@ -372,7 +379,7 @@ async function runExtraction() {
 請仔細觀察這張學測英文考卷、模考題本或筆記照片，並遵守以下規則：
 1. **有紅筆標記的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏任何一個）**：不論該單字或片語出現在印刷文章中，還是手寫在空白處、邊欄、題號旁、選項旁的補充單字，只要有任何紅筆痕跡（紅筆畫底線、紅筆圈起來、紅筆打勾／打星號、紅筆箭頭、紅筆重點符號、或紅筆手寫的英文／中文翻譯筆記），**務必逐一完整擷取，一個都不能漏**。其他螢光筆或藍筆明顯標記的單字也一併擷取；沒有任何標記的普通印刷單字則不要抓。
 2. 若使用者在某字旁邊寫了紅字或手寫中文意思，請將該中文意思經過判斷與整理後，直接作為核心中文解釋放入 \`meaning_zh\`（例如 \`因…筋疲力盡\`）；\`handwritten_note\` 則專門用來補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複抄寫紅字中文。
-3. 盡量把變形動詞/複數名詞還原為原型（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。
+3. **動詞一律輸出原形（base form）**：不論照片中是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
 4. **例句與原文擷取（不管什麼例句全部都要附上中文翻譯）**：
    - \`context_sentence\`：**必須同時包含兩部分**（中間用 \` / \` 分隔，且每句都必須附上中文翻譯）：
      1. **圖片原文例句**：從圖片該題目或文章中擷取包含該字的原句（若圖片中該字為手寫補充、無印刷原文，則省略此項）。
