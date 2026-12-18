@@ -436,7 +436,7 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     if (!apiKey) {
       throw new Error("請先設定並儲存 Gemini API Key");
     }
-    const candidateModels = ["gemini-3.5-flash-lite"];
+    const candidateModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
     let gData = null;
     let lastErr = "Gemini API 呼叫失敗";
     for (const modelName of candidateModels) {
@@ -555,7 +555,7 @@ async function generateCardFromWord() {
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
-    const candidateModels = ["gemini-3.5-flash-lite"];
+    const candidateModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
     let gData = null;
     let lastErr = "Gemini API 呼叫失敗";
     for (const modelName of candidateModels) {
