@@ -98,6 +98,7 @@
             <button id="extractBtn" class="btn btn-primary btn-block" type="button" disabled>
               開始辨識單字與考點
             </button>
+            <div id="extractProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
           </div>
 
           <div class="card panel">
@@ -108,7 +109,8 @@
               <button id="homeWordAddBtn" class="btn btn-primary btn-sm" type="button">加入</button>
               </div>
             </div>
-            <p id="extractSummary" class="hint">辨識完成後，請檢查單字再存進單字庫。</p>
+            <div id="homeGenProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
+                        <p id="extractSummary" class="hint">辨識完成後，請檢查單字再存進單字庫。</p>
 
             <div id="extractedList" class="extracted-list">
               <div class="empty-state">
@@ -133,6 +135,7 @@
             <input id="manualWordInput" type="text" placeholder="輸入英文單字或片語，生成完整單字卡" style="flex:1;" />
             <button id="manualWordAddBtn" class="btn btn-primary" type="button">加入</button>
           </div>
+            <div id="libraryGenProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
           <input id="searchInput" type="search" placeholder="搜尋單字、中文意思、熟詞僻義、易混淆字或例句..." />
           <div class="library-filters">
             <div class="chip-group">

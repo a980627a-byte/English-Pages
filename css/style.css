@@ -821,3 +821,9 @@ select {
 .swipe-back .hint { text-align: center; margin-top: 10px; }
 .swipe-meaning { font-size: 1.5rem; text-align: center; }
 .swipe-nav { max-width: 700px; margin: 14px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+/* AI progress (estimated) */
+.ai-progress { margin-top: 10px; }
+.ai-progress-bar { height: 8px; background: var(--navy-soft); border-radius: 99px; overflow: hidden; }
+.ai-progress-bar i { display: block; height: 100%; width: 0; background: var(--navy); border-radius: 99px; transition: width 0.2s linear; }
+.ai-progress-label { margin-top: 6px; font-size: 0.85rem; color: var(--ink-muted); }

@@ -20,6 +20,40 @@ function showToast(msg) {
   showToast._timer = setTimeout(() => el.classList.add("hidden"), 2800);
 }
 
+/* Estimated AI progress: Gemini gives no real progress, so advance by
+   elapsed time toward 90%, hold there, jump to 100% on success. */
+function startAiProgress(id, estSec, stages) {
+  const el = $(id);
+  if (!el) return { done() {}, fail() {} };
+  const fill = el.querySelector(".ai-progress-bar i");
+  const label = el.querySelector(".ai-progress-label");
+  clearInterval(el._aiTimer);
+  const t0 = Date.now();
+  el.classList.remove("hidden");
+  const tick = () => {
+    const elapsed = (Date.now() - t0) / 1000;
+    const pct = Math.min(90, Math.floor((elapsed / estSec) * 90));
+    if (fill) fill.style.width = pct + "%";
+    let stage = stages[0][1];
+    for (const [at, text] of stages) if (elapsed / estSec >= at) stage = text;
+    if (label) label.textContent = `${stage}… 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）`;
+  };
+  tick();
+  el._aiTimer = setInterval(tick, 200);
+  return {
+    done() {
+      clearInterval(el._aiTimer);
+      if (fill) fill.style.width = "100%";
+      if (label) label.textContent = "完成（100%）";
+      setTimeout(() => el.classList.add("hidden"), 600);
+    },
+    fail() {
+      clearInterval(el._aiTimer);
+      el.classList.add("hidden");
+    },
+  };
+}
+
 function escapeHtml(text = "") {
   return String(text)
     .replace(/&/g, "&amp;")
@@ -389,6 +423,10 @@ async function runExtraction() {
   const btn = $("extractBtn");
   btn.disabled = true;
   btn.textContent = "壓縮並辨識筆記中...";
+  const imgCount = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs.length : 1;
+  const progress = startAiProgress("extractProgress", imgCount > 1 ? 40 : 25, [
+    [0, "上傳圖片中"], [0.15, "辨識標記中"], [0.6, "整理考點中"], [0.95, "快好了，整理最後結果中"],
+  ]);
 
   try {
     const rawBlobs = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs : [state.selectedBlob];
@@ -467,8 +505,10 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 
     $("extractSummary").textContent = data.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     renderExtractedItems();
+    progress.done();
     showToast(`抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
+    progress.fail();
     showToast("辨識錯誤：" + err.message);
   } finally {
     btn.disabled = false;
@@ -533,6 +573,9 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
   const btn = $(btnId);
   btn.disabled = true;
   btn.textContent = "生成中...";
+  const progress = startAiProgress(btnId === "homeWordAddBtn" ? "homeGenProgress" : "libraryGenProgress", 12, [
+    [0, "生成單字卡中"], [0.6, "整理考點中"], [0.95, "快好了，整理最後結果中"],
+  ]);
   try {
     const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。使用者輸入了一個英文單字或片語：「${word}」，請為它生成一張跟拍照辨識完全一樣欄位的單字卡，並遵守以下規則：
 1. **動詞一律輸出原形（base form）**：不論輸入是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
@@ -586,8 +629,10 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     renderExtractedItems();
     switchTab("capture");
     input.value = "";
+    progress.done();
     showToast(`已生成 ${items.length} 張單字卡，請核對後存入`);
   } catch (err) {
+    progress.fail();
     showToast("生成錯誤：" + err.message);
   } finally {
     btn.disabled = false;
