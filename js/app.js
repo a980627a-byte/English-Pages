@@ -406,7 +406,7 @@ async function runExtraction() {
     const customHint = ($("customHintInput")?.value || "").trim();
     const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。
 ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請把兩頁合併成一份內容一起看，跨頁的文章、題目與標記要連起來理解，結果合併成一份清單，同一個單字不要重複列。" : ""}請仔細觀察這張學測英文考卷、模考題本或筆記照片，並遵守以下規則：
-1. **有紅筆標記的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏任何一個）**：不論該單字或片語出現在印刷文章中，還是手寫在空白處、邊欄、題號旁、選項旁的補充單字，只要有任何紅筆痕跡（紅筆畫底線、紅筆圈起來、紅筆打勾／打星號、紅筆箭頭、紅筆重點符號、或紅筆手寫的英文／中文翻譯筆記），**務必逐一完整擷取，一個都不能漏**。其他螢光筆或藍筆明顯標記的單字也一併擷取；沒有任何標記的普通印刷單字則不要抓。
+1. **有紅筆標記或任何顏色螢光筆標注的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏任何一個）**：不論該單字或片語出現在印刷文章中，還是手寫在空白處、邊欄、題號旁、選項旁的補充單字，只要有任何紅筆痕跡（紅筆畫底線、紅筆圈起來、紅筆打勾／打星號、紅筆箭頭、紅筆重點符號、或紅筆手寫的英文／中文翻譯筆記），**務必逐一完整擷取，一個都不能漏**。**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）標注也同樣全部抓**：螢光筆畫線、圈起來、塗亮／塗底色的單字或片語都要逐一擷取；**就算整張照片只有螢光筆標注、完全沒有紅筆，也要把螢光筆標注的全部抓出來，不可以因為沒有紅筆就少抓或回傳空清單**。藍筆明顯標記的單字也一併擷取；沒有任何標記的普通印刷單字則不要抓。
 2. 若使用者在某字旁邊寫了紅字或手寫中文意思，請將該中文意思經過判斷與整理後，直接作為核心中文解釋放入 \`meaning_zh\`（例如 \`因…筋疲力盡\`）；\`handwritten_note\` 則專門用來補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複抄寫紅字中文。
 3. **動詞一律輸出原形（base form）**：不論照片中是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
 4. **例句與原文擷取（不管什麼例句全部都要附上中文翻譯）**：
@@ -429,7 +429,7 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
    - \`collocations\`：列出該單字最常見的大考高頻搭配詞（1–3 組），依「英文搭配詞 中文」順序（例如 \`be exhausted by 因…筋疲力盡 / adapt to 適應\`）。
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
-6. 若圖片中完全沒有手寫標記或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
+6. 若圖片中完全沒有紅筆、螢光筆或其他標記，或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
