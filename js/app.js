@@ -615,6 +615,15 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       } catch (e) {
         sections = [String(state.currentImageDataUrls[i] || "").split(",")[1] || ""];
       }
+      /* 整張照片再抓一次，與三區結果合併，補區塊漏抓的標記 */
+      const wholeData = String(state.currentImageDataUrls[i] || "").split(",")[1] || "";
+      if (wholeData) {
+        const whereWhole = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
+        sectionJobs.push(callGeminiJson(apiKey, [
+          { text: `這是${whereWhole}整張照片，抓整張所有標記。\n` + stage1Prompt },
+          { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
+        ]));
+      }
       sections.forEach((data, si) => {
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
         const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的標記。\n` : "";
@@ -631,11 +640,32 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       throw new Error(firstErr?.reason?.message || "Gemini API 呼叫失敗");
     }
     const failedSections = sectionResults.length - okSections.length;
-    /* 去重正規化：carry...through 與 carry through 視為同一個 */
+    /* 去重正規化：carry...through 與 carry through 視為同一個；
+       同一個字的變形也歸同一組（assigned/assign、licensed/license、cemented/cement、errands/errand） */
+    const stemWord = (w) => {
+      if (w.length <= 3 || ["news", "series", "species"].includes(w)) return w;
+      let x = w;
+      if (/ies$/.test(x) && x.length > 4) x = x.slice(0, -3) + "y";
+      else if (/ied$/.test(x) && x.length > 4) x = x.slice(0, -3) + "y";
+      else {
+        if (/(sses|xes|zes|ches|shes)$/.test(x)) x = x.slice(0, -2);
+        else if (/s$/.test(x) && !/(ss|us|is)$/.test(x)) x = x.slice(0, -1);
+        if (/ing$/.test(x) && x.length > 5) {
+          x = x.slice(0, -3);
+          if (/([^aeiou])\1$/.test(x)) x = x.slice(0, -1);
+        } else if (/ed$/.test(x) && x.length > 4) {
+          x = x.slice(0, -2);
+          if (/([^aeiou])\1$/.test(x)) x = x.slice(0, -1);
+        }
+      }
+      if (/e$/.test(x) && x.length > 3 && !/(ee|ye|oe)$/.test(x)) x = x.slice(0, -1);
+      return x;
+    };
     const normTermKey = (t) => String(t || "").trim().toLowerCase()
       .replace(/[.\u2026]+/g, " ")
       .replace(/[^a-z0-9'\- ]+/g, " ")
-      .replace(/\s+/g, " ").trim();
+      .replace(/\s+/g, " ").trim()
+      .split(" ").map(stemWord).join(" ");
     /* 顯示寫法統一：片語型態一律用 ... 連接（如 put...away） */
     const displayTerm = (t) => String(t || "").trim()
       .replace(/\s*[.\u2026]{2,}\s*/g, "...")
@@ -648,17 +678,27 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
         const key = normTermKey(x.term);
         if (!key) continue;
         const richness = String(x.meaning_hint || "").length + String(x.context_original || "").length;
+        const form = displayTerm(x.term);
         if (!seenTerms.has(key)) {
           seenTerms.set(key, stage1.items.length);
-          stage1.items.push({ ...x, term: displayTerm(x.term) });
+          stage1.items.push({ ...x, term: form, variants: [form] });
         } else {
           const idx = seenTerms.get(key);
           const prev = stage1.items[idx];
           const prevRichness = String(prev.meaning_hint || "").length + String(prev.context_original || "").length;
-          /* 保留內容較完整的；顯示寫法優先保留帶 ... 的片語型態 */
-          const keepTerm = prev.term.includes("...") ? prev.term : displayTerm(x.term);
-          if (richness > prevRichness) stage1.items[idx] = { ...x, term: keepTerm };
-          else if (keepTerm !== prev.term) stage1.items[idx] = { ...prev, term: keepTerm };
+          const variants = prev.variants || [prev.term];
+          if (!variants.some((v) => v.toLowerCase() === form.toLowerCase())) variants.push(form);
+          /* 暫定顯示：帶 ... 的片語型態優先，否則最短的（接近原形）；最終用哪個形由第二段依原句判斷 */
+          const dotted = variants.find((v) => v.includes("..."));
+          const keepTerm = dotted || [...variants].sort((a, b) => a.length - b.length)[0];
+          const richer = richness > prevRichness ? x : prev;
+          stage1.items[idx] = {
+            ...richer,
+            term: keepTerm,
+            variants,
+            meaning_hint: richer.meaning_hint || prev.meaning_hint || x.meaning_hint || "",
+            context_original: richer.context_original || prev.context_original || x.context_original || "",
+          };
         }
       }
     }
@@ -684,7 +724,7 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
-1. term 照輸入（動詞已原形、ed/ing 形容詞保留）。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
+1. 輸入的 variants 是同一個字在照片不同區塊抓到的寫法變形（如 assigned/assign），請依 context_original 原句中的實際用法判斷最合理的 term 寫法：動詞用原形、ed/ing 形容詞保留原樣、名詞用單數；沒有原句時用最接近原形的寫法。term 只能是 variants 其中之一或其正確原形。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
 2. context_sentence 必須含兩部分用「 / 」分隔且都附中文翻譯：有 context_original 時先放「原文：原句（翻譯）」，再放「補充例句：學測常考例句（翻譯）」；沒有原文就只放補充例句。cloze_sentence 把其中一句目標字換成 _____ 並附完整中文翻譯。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
@@ -694,11 +734,15 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     let failedBatches = 0;
     let lastGenErr = "";
     const fillOne = (gen) => {
-      let idx = state.extractedItems.findIndex((x) => x._pending && String(x.term).trim().toLowerCase() === String(gen.term || "").trim().toLowerCase());
+      const genKey = normTermKey(gen.term);
+      let idx = state.extractedItems.findIndex((x) => x._pending && normTermKey(x.term) === genKey);
       if (idx < 0) idx = state.extractedItems.findIndex((x) => x._pending);
       if (idx < 0) return;
       const cur = state.extractedItems[idx];
-      const merged = applyCeecLevel({ ...gen, term: cur.term, _selected: cur._selected });
+      /* 採用第二段依原句判斷的寫法；使用者已手改過 term 就保留手改的 */
+      const chosenTerm = (!cur._edited?.term && genKey && genKey === normTermKey(cur.term))
+        ? displayTerm(gen.term) : cur.term;
+      const merged = applyCeecLevel({ ...gen, term: chosenTerm, _selected: cur._selected });
       for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
       merged._edited = cur._edited;
       merged._pending = false;
