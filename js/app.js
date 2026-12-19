@@ -5,6 +5,8 @@ const state = {
   selectedFileName: "",
   currentSourceTag: "歷屆學測",
   extractedItems: [],
+  suspiciousUids: [], // 核對後可能沒標記的卡片 _uid（只提醒，不自動刪）
+  extractSummaryBase: "",
   captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
   libraryFilter: "all",
   libraryCardsMap: new Map(),
@@ -296,6 +298,19 @@ async function handleImagesSelected(files) {
   }
 }
 
+/* 摘要列：總數 + 可能多抓提醒（位置依目前卡片順序即時重算）+ 多抓漏抓提醒 */
+function refreshExtractSummary() {
+  const el = $("extractSummary");
+  if (!el || !state.extractSummaryBase) return;
+  const flagged = [];
+  state.extractedItems.forEach((item, idx) => {
+    if (state.suspiciousUids.includes(item._uid)) flagged.push(`第${idx + 1}個 ${item.term}`);
+  });
+  el.textContent = state.extractSummaryBase
+    + (flagged.length ? ` 以下單字可能沒有標記，請自己確認要不要留：${flagged.join("、")}。` : "")
+    + " 辨識可能多抓或漏抓，存入前請自己檢查，多抓的請手動移除。";
+}
+
 function renderExtractedItems() {
   const list = $("extractedList");
   if (!state.extractedItems.length) {
@@ -438,6 +453,7 @@ window.toggleExtractItem = (idx, checked) => {
 window.removeExtractItem = (idx) => {
   state.extractedItems.splice(idx, 1);
   renderExtractedItems();
+  refreshExtractSummary(); /* 位置重算，被移除的可疑字自動從提醒消失 */
 };
 
 window.updateExtractField = (idx, key, val) => {
@@ -592,6 +608,8 @@ async function runExtraction() {
   btn.textContent = "壓縮並辨識筆記中...";
   const imgCount = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs.length : 1;
   const wordListMode = state.captureMode === "wordlist";
+  state.suspiciousUids = [];
+  state.extractSummaryBase = "";
   const progress = startAiProgress("extractProgress", imgCount > 1 ? 20 : 12, [
     [0, "上傳圖片中"], [0.15, wordListMode ? "第一段：抓全部單字中" : "第一段：抓標記單字中"], [0.95, "快好了"],
   ]);
@@ -748,7 +766,7 @@ ${jsonTail}`;
       }
     }
     stage1.summary = stage1.items.length
-      ? `共辨識出 ${stage1.items.length} 個單字，請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "") + "辨識可能多抓或漏抓，存入前請自己檢查，多抓的請手動移除。"
+      ? `共辨識出 ${stage1.items.length} 個單字，請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
       : "";
     const terms = stage1.items;
     if (!terms.length) {
@@ -764,6 +782,30 @@ ${jsonTail}`;
     state.extractedItems = terms.map((t) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", _selected: true, _pending: true, _uid: terms.indexOf(t) }));
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字，卡片內容生成中…`;
     renderExtractedItems();
+
+    /* 核對（只限訂正辨識）：與第二段平行跑，逐個檢查是否真的有紅筆/螢光筆標記。
+       只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
+    if (!wordListMode) {
+      const verifyPrompt = `你是核對員。照片中只有被紅筆直接標記（底線、圈字、星號、紅筆手寫）或任何顏色螢光筆標注（畫線、圈起來、塗亮/塗底色）的單字才算有標記。鉛筆、黑筆、藍筆的底線/圈字/手寫不算；箭頭、打勾、圈選項字母、刪除線或只是穿過/碰到字的線條不算。
+下面是辨識出的單字清單（term 是顯示寫法，variants 是照片中可能的變形寫法）。請逐個對照照片檢查：該字在照片中是否真的有紅筆或螢光筆標記？只列出「明顯沒有標記、很可能多抓」的 term；不確定、標記淡、塗一半的都不要列（寧可不列，不要誤報）。
+清單：${JSON.stringify(terms.map((t) => ({ term: t.term, variants: t.variants || [t.term] })))}
+請只回傳純 JSON：{"suspicious":["term1","term2"]}，沒有可疑的就回傳 {"suspicious":[]}。`;
+      callGeminiJson(apiKey, [
+        { text: verifyPrompt },
+        ...state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } })),
+      ]).then((data) => {
+        const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
+        const uids = [];
+        for (const name of bad) {
+          const key = normTermKey(name);
+          const ti = terms.findIndex((t) => normTermKey(t.term) === key
+            || (t.variants || []).some((v) => normTermKey(v) === key));
+          if (ti >= 0 && !uids.includes(ti)) uids.push(ti);
+        }
+        state.suspiciousUids = uids;
+        refreshExtractSummary();
+      }).catch(() => { /* 核對失敗默默跳過，保留原提醒 */ });
+    }
 
     /* 第二段：分批平行生成完整卡片，完成一批就填一批 */
     progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
@@ -835,7 +877,8 @@ ${jsonTail}`;
         if (cur._pending) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(idx); }
       });
     }
-    $("extractSummary").textContent = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
+    state.extractSummaryBase = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
+    refreshExtractSummary();
     progress.done();
     showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
@@ -881,6 +924,8 @@ async function saveBatchCards() {
     showToast(`已新增 ${data.created_count} 筆、合併重複 ${data.merged_count} 筆`);
     state.extractedItems = [];
     renderExtractedItems();
+    state.suspiciousUids = [];
+    state.extractSummaryBase = "";
     $("extractSummary").textContent = "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
   } catch (err) {
     showToast("儲存失敗：" + err.message);
@@ -957,6 +1002,8 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     state.currentImageDataUrl = "";
     state.currentImageDataUrls = [];
     state.extractedItems = items;
+    state.suspiciousUids = [];
+    state.extractSummaryBase = "";
     $("extractSummary").textContent = data.summary || "已生成，請確認大考分級後存入單字庫：";
     renderExtractedItems();
     switchTab("capture");
