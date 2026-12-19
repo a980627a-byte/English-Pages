@@ -495,6 +495,80 @@ async function callGeminiJson(apiKey, parts) {
   throw new Error(lastErr);
 }
 
+/* 串流生成：邊收邊把完整的 item 物件解析出來，逐張回呼顯示 */
+async function callGeminiJsonStream(apiKey, parts, onItem) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: { responseMimeType: "application/json" },
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error?.message || `HTTP ${res.status}`);
+  }
+  let buf = "";
+  let scanPos = 0;
+  let emitted = 0;
+  const scanItems = () => {
+    const itemsAt = buf.indexOf('"items"');
+    if (itemsAt < 0) return;
+    let i = Math.max(scanPos, itemsAt);
+    while (i < buf.length) {
+      if (buf[i] !== "{") { i++; continue; }
+      let depth = 0, inStr = false, esc = false, end = -1;
+      for (let j = i; j < buf.length; j++) {
+        const c = buf[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (c === "\\") esc = true;
+          else if (c === '"') inStr = false;
+        } else if (c === '"') inStr = true;
+        else if (c === "{") depth++;
+        else if (c === "}") { depth--; if (depth === 0) { end = j; break; } }
+      }
+      if (end < 0) break; /* 物件還沒收完，等下一段 */
+      try {
+        const obj = JSON.parse(buf.slice(i, end + 1));
+        if (obj && obj.term) { emitted++; onItem(obj); }
+      } catch (e) { /* 不是完整 item，跳過 */ }
+      i = end + 1;
+      scanPos = i;
+    }
+  };
+  if (!res.body?.getReader) {
+    const body = await res.json();
+    buf = body.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+    scanItems();
+    return emitted;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let sseBuf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    sseBuf += decoder.decode(value, { stream: true });
+    const lines = sseBuf.split("\n");
+    sseBuf = lines.pop() || "";
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t.startsWith("data:")) continue;
+      const payload = t.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const chunk = JSON.parse(payload);
+        buf += chunk.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+      } catch (e) { /* 忽略壞掉的 chunk */ }
+    }
+    scanItems();
+  }
+  scanItems();
+  return emitted;
+}
+
 async function runExtraction() {
   if (!state.selectedBlob) return;
   const btn = $("extractBtn");
@@ -602,64 +676,43 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     let doneCount = 0;
     let failedBatches = 0;
     let lastGenErr = "";
-    const fillCards = (indices, genItems) => {
-      const used = new Set();
-      indices.forEach((idx, k) => {
-        let gen = genItems.find((g, gi) => !used.has(gi) && String(g.term || "").trim().toLowerCase() === String(terms[idx].term).trim().toLowerCase());
-        if (!gen) gen = genItems[k];
-        if (gen) used.add(genItems.indexOf(gen));
-        const curIdx = state.extractedItems.findIndex((x) => x._uid === idx);
-        const cur = state.extractedItems[curIdx];
-        if (!cur) return;
-        const merged = applyCeecLevel({ ...(gen || {}), term: cur.term, _selected: cur._selected });
-        for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
-        merged._edited = cur._edited;
-        merged._pending = false;
-        merged._uid = idx;
-        state.extractedItems[curIdx] = merged;
-        updateExtractCardDom(curIdx);
-      });
-      doneCount += indices.length;
+    const fillOne = (gen) => {
+      let idx = state.extractedItems.findIndex((x) => x._pending && String(x.term).trim().toLowerCase() === String(gen.term || "").trim().toLowerCase());
+      if (idx < 0) idx = state.extractedItems.findIndex((x) => x._pending);
+      if (idx < 0) return;
+      const cur = state.extractedItems[idx];
+      const merged = applyCeecLevel({ ...gen, term: cur.term, _selected: cur._selected });
+      for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
+      merged._edited = cur._edited;
+      merged._pending = false;
+      merged._uid = cur._uid;
+      state.extractedItems[idx] = merged;
+      updateExtractCardDom(idx);
+      doneCount++;
       progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
     };
-    const genBatch = async (indices) => {
-      const batch = indices.map((i) => terms[i]);
-      const data = await callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }]);
-      if (!Array.isArray(data.items) || !data.items.length) throw new Error("生成結果是空的");
-      return data.items;
-    };
-    const batches = [];
-    for (let i = 0; i < terms.length; i += 5) batches.push(terms.map((_, j) => j).slice(i, i + 5));
-    await Promise.all(batches.map(async (indices) => {
+    /* 一次生成全部單字，串流逐張填入；失敗重試一次 */
+    let streamErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        fillCards(indices, await genBatch(indices));
+        const emitted = await callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(terms) }], fillOne);
+        if (!emitted) throw new Error("生成結果是空的");
+        streamErr = null;
+        break;
       } catch (err) {
-        /* 失敗的批拆成 2 個一組，依序重試，完成一組填一組 */
-        lastGenErr = err.message || lastGenErr;
-        let batchFailed = false;
-        for (let i = 0; i < indices.length; i += 2) {
-          const small = indices.slice(i, i + 2);
-          try {
-            fillCards(small, await genBatch(small));
-          } catch (err2) {
-            batchFailed = true;
-            lastGenErr = err2.message || lastGenErr;
-            for (const idx of small) {
-              const curIdx = state.extractedItems.findIndex((x) => x._uid === idx);
-              const cur = state.extractedItems[curIdx];
-              if (cur) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(curIdx); }
-            }
-            doneCount += small.length;
-            progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
-          }
-        }
-        if (batchFailed) failedBatches++;
+        streamErr = err;
       }
-    }));
-
+    }
+    if (streamErr) {
+      failedBatches = 1;
+      lastGenErr = streamErr.message || "";
+      state.extractedItems.forEach((cur, idx) => {
+        if (cur._pending) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(idx); }
+      });
+    }
     $("extractSummary").textContent = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     progress.done();
-    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（${failedBatches} 批生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
+    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
     showToast("辨識錯誤：" + err.message);
