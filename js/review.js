@@ -129,6 +129,7 @@ async function loadReviewCards() {
   }
 
   state.cards = cards;
+  lastAutoSpokenSwipeKey = "";
   state.currentIndex = 0;
   state.isRevealed = false;
   renderReviewStage();
@@ -258,6 +259,15 @@ function renderReviewStage() {
 
 
 let swipeSuppressClickUntil = 0;
+let lastAutoSpokenSwipeKey = "";
+function maybeAutoSpeakSwipeCard(card) {
+  if (!card || !card.term) return;
+  const key = `${state.currentIndex}:${card.id ?? ""}:${card.term}`;
+  if (key === lastAutoSpokenSwipeKey) return;
+  lastAutoSpokenSwipeKey = key;
+  if (!("speechSynthesis" in window)) return;
+  speakEnglish(card.term);
+}
 function renderSwipeStage() {
   const stage = $("reviewStage");
   if (!state.cards.length) {
@@ -314,6 +324,7 @@ function renderSwipeStage() {
     state.isRevealed = !state.isRevealed;
     renderReviewStage();
   });
+  maybeAutoSpeakSwipeCard(card);
 }
 
 window.swipeMove = (dir) => {
@@ -325,6 +336,7 @@ window.swipeMove = (dir) => {
 
 window.setReviewMode = (mode) => {
   state.mode = mode;
+  if (mode === "swipe") lastAutoSpokenSwipeKey = "";
   state.isRevealed = false;
   if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
   $("modeSwipeBtn").classList.toggle("active", mode === "swipe");
@@ -333,6 +345,7 @@ window.setReviewMode = (mode) => {
 };
 
 window.restartReview = () => {
+  lastAutoSpokenSwipeKey = "";
   state.currentIndex = 0;
   state.isRevealed = false;
   renderReviewStage();
