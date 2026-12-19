@@ -817,9 +817,9 @@ select {
 .swipe-card { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .swipe-face { min-height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 18px 8px; }
 .swipe-term { font-size: 2.6rem; }
-.swipe-back { align-items: stretch; text-align: left; justify-content: flex-start; }
+.swipe-back { align-items: stretch; text-align: left; justify-content: center; min-height: 320px; }
 .swipe-back .hint { text-align: center; margin-top: 10px; }
-.swipe-meaning { font-size: 1.5rem; text-align: center; }
+.swipe-meaning { font-size: 2.3rem; line-height: 1.35; text-align: center; margin: 0 0 20px; }
 .swipe-nav { max-width: 700px; margin: 14px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 /* AI progress (estimated) */
