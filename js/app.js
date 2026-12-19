@@ -300,9 +300,14 @@ function renderExtractedItems() {
     return;
   }
 
-  list.innerHTML = state.extractedItems
-    .map(
-      (item, idx) => `
+  list.innerHTML = state.extractedItems.map((item, idx) => extractItemHtml(item, idx)).join("");
+  const selectedCount2 = state.extractedItems.filter((x) => x._selected !== false).length;
+  $("selectedCountText").textContent = `已勾選 ${selectedCount2} 個單字／片語`;
+  $("saveBar").classList.toggle("hidden", selectedCount2 === 0);
+}
+
+function extractItemHtml(item, idx) {
+  return `
       <div class="extract-item" data-index="${idx}">
         <div class="extract-item-head">
           <label class="check-wrap">
@@ -310,6 +315,8 @@ function renderExtractedItems() {
             <span>#${idx + 1} ${escapeHtml(item.term || "新單字")}</span>
             ${strategyStampHtml(item.ceec_level, item.study_strategy, item.ceec_level_source)}
             ${item.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
+            ${item._pending ? `<span class="stamp">生成中…</span>` : ""}
+            ${item._genError ? `<span class="stamp">生成失敗：${escapeHtml(item._genError)}</span>` : ""}
           </label>
           <button type="button" class="btn btn-sm btn-danger" onclick="removeExtractItem(${idx})">移除</button>
         </div>
@@ -384,13 +391,18 @@ function renderExtractedItems() {
             <input type="text" value="${escapeHtml(item.essay_template || '')}" placeholder="中譯英／作文可直接背誦的高分句型" oninput="updateExtractField(${idx}, 'essay_template', this.value)" />
           </div>
         </div>
-      </div>`
-    )
-    .join("");
+      </div>`;
+}
 
-  const selectedCount = state.extractedItems.filter((x) => x._selected !== false).length;
-  $("selectedCountText").textContent = `已勾選 ${selectedCount} 個單字／片語`;
-  $("saveBar").classList.toggle("hidden", selectedCount === 0);
+/* 只更新單一張卡的畫面，不重繪整份清單，避免蓋掉使用者正在看/編輯的其他卡 */
+function updateExtractCardDom(idx) {
+  const list = $("extractedList");
+  const node = list?.querySelector(`.extract-item[data-index="${idx}"]`);
+  if (!node || !state.extractedItems[idx]) return;
+  if (node.contains(document.activeElement)) return; /* 正在編輯這張，先不換畫面，資料已存在 state */
+  const tmp = document.createElement("div");
+  tmp.innerHTML = extractItemHtml(state.extractedItems[idx], idx);
+  node.replaceWith(tmp.firstElementChild);
 }
 
 window.onExtractLevelChange = (idx, level) => {
@@ -422,9 +434,12 @@ window.removeExtractItem = (idx) => {
 
 window.updateExtractField = (idx, key, val) => {
   state.extractedItems[idx][key] = val;
+  (state.extractedItems[idx]._edited ||= {})[key] = true;
 };
 
 window.updatePosPhonetic = (idx, val) => {
+  (state.extractedItems[idx]._edited ||= {}).pos = true;
+  state.extractedItems[idx]._edited.phonetic = true;
   const parts = val.trim().split(/\s+/);
   state.extractedItems[idx].pos = parts[0] || "";
   state.extractedItems[idx].phonetic = parts.slice(1).join(" ");
@@ -569,8 +584,13 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       return;
     }
 
-    /* 第二段：分批平行生成完整卡片 */
-    progress.phase(`第二段：生成 ${terms.length} 張卡片中`, 15);
+    /* 第一段完成：先把全部單字列出來，第二段逐批把內容填進去 */
+    state.extractedItems = terms.map((t) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", _selected: true, _pending: true, _uid: terms.indexOf(t) }));
+    $("extractSummary").textContent = `已抓到 ${terms.length} 個單字，卡片內容生成中…`;
+    renderExtractedItems();
+
+    /* 第二段：分批平行生成完整卡片，完成一批就填一批 */
+    progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
 1. term 照輸入（動詞已原形、ed/ing 形容詞保留）。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
@@ -579,42 +599,65 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
 5. word_family、confusable_words、synonyms 依「英文 詞性 中文」；collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
 請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
-    const batches = [];
-    for (let i = 0; i < terms.length; i += 5) batches.push(terms.slice(i, i + 5));
-    const genBatch = async (batch) => {
+    let doneCount = 0;
+    let failedBatches = 0;
+    let lastGenErr = "";
+    const fillCards = (indices, genItems) => {
+      const used = new Set();
+      indices.forEach((idx, k) => {
+        let gen = genItems.find((g, gi) => !used.has(gi) && String(g.term || "").trim().toLowerCase() === String(terms[idx].term).trim().toLowerCase());
+        if (!gen) gen = genItems[k];
+        if (gen) used.add(genItems.indexOf(gen));
+        const curIdx = state.extractedItems.findIndex((x) => x._uid === idx);
+        const cur = state.extractedItems[curIdx];
+        if (!cur) return;
+        const merged = applyCeecLevel({ ...(gen || {}), term: cur.term, _selected: cur._selected });
+        for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
+        merged._edited = cur._edited;
+        merged._pending = false;
+        merged._uid = idx;
+        state.extractedItems[curIdx] = merged;
+        updateExtractCardDom(curIdx);
+      });
+      doneCount += indices.length;
+      progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
+    };
+    const genBatch = async (indices) => {
+      const batch = indices.map((i) => terms[i]);
       const data = await callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }]);
       if (!Array.isArray(data.items) || !data.items.length) throw new Error("生成結果是空的");
       return data.items;
     };
-    const results = await Promise.allSettled(batches.map((batch) => genBatch(batch)));
-    const items = [];
-    let failedBatches = 0;
-    let lastGenErr = "";
-    for (let bi = 0; bi < results.length; bi++) {
-      const r = results[bi];
-      if (r.status === "fulfilled") {
-        items.push(...r.value);
-        continue;
-      }
-      /* 失敗的批拆成 2 個一組，依序重試 */
-      lastGenErr = r.reason?.message || lastGenErr;
-      let batchFailed = false;
-      for (let i = 0; i < batches[bi].length; i += 2) {
-        const small = batches[bi].slice(i, i + 2);
-        try {
-          items.push(...await genBatch(small));
-        } catch (err) {
-          batchFailed = true;
-          lastGenErr = err.message || lastGenErr;
-          for (const t of small) items.push({ term: t.term, meaning_zh: t.meaning_hint || "" });
+    const batches = [];
+    for (let i = 0; i < terms.length; i += 5) batches.push(terms.map((_, j) => j).slice(i, i + 5));
+    await Promise.all(batches.map(async (indices) => {
+      try {
+        fillCards(indices, await genBatch(indices));
+      } catch (err) {
+        /* 失敗的批拆成 2 個一組，依序重試，完成一組填一組 */
+        lastGenErr = err.message || lastGenErr;
+        let batchFailed = false;
+        for (let i = 0; i < indices.length; i += 2) {
+          const small = indices.slice(i, i + 2);
+          try {
+            fillCards(small, await genBatch(small));
+          } catch (err2) {
+            batchFailed = true;
+            lastGenErr = err2.message || lastGenErr;
+            for (const idx of small) {
+              const curIdx = state.extractedItems.findIndex((x) => x._uid === idx);
+              const cur = state.extractedItems[curIdx];
+              if (cur) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(curIdx); }
+            }
+            doneCount += small.length;
+            progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
+          }
         }
+        if (batchFailed) failedBatches++;
       }
-      if (batchFailed) failedBatches++;
-    }
+    }));
 
-    state.extractedItems = items.map((item) => applyCeecLevel({ ...item, _selected: true }));
     $("extractSummary").textContent = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
-    renderExtractedItems();
     progress.done();
     showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（${failedBatches} 批生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
@@ -629,7 +672,7 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 async function saveBatchCards() {
   const selected = state.extractedItems
     .filter((x) => x._selected !== false && x.term.trim() && x.meaning_zh.trim())
-    .map(({ _selected, ...rest }) => rest);
+    .map(({ _selected, _pending, _genError, _edited, _uid, ...rest }) => rest);
 
   if (!selected.length) {
     showToast("請至少勾選一個含中英文的單字");
