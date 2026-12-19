@@ -599,7 +599,8 @@ async function runExtraction() {
     /* 第一段：只抓標記清單（快） */
     const stage1Prompt = `你是一位專精台灣高中「學測英文」的筆記整理助教。這一段只做一件事：把照片中被標記的單字/片語全部列出來，不要生成卡片內容。
 ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請合併看，跨頁文章與標記連起來理解，同一個單字不要重複列。" : ""}規則：
-1. **有紅筆標記或任何顏色螢光筆標注的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆畫底線、圈起來、打勾／星號、箭頭、重點符號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。藍筆明顯標記也一併擷取；沒有標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定寧可多抓不要漏。一頁可能近二十個標記，不可只挑幾個。
+1. **有紅筆標記或任何顏色螢光筆標注的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆直接畫在字上的底線、圈字、星號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。藍筆明顯標記也一併擷取；沒有標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定寧可多抓不要漏。一頁可能近二十個標記，不可只挑幾個。
+1b. **只抓被標記的部分，不可擴大**：term 只能是被紅筆/螢光筆直接標到的字或片語本身，不要把前後沒被標到的字一起抓進來（例如只有 deal 被塗亮，term 就是 deal，不可寫成 a great deal of effort）。**箭頭、打勾、圈選項字母（A/B/C/D）、刪除線或任何只是穿過/碰到某個字的線條，都不算標記那個字**——只有底線、圈字、塗亮直接作用在字上才算；被箭頭或打勾碰到但本身沒有底線/圈/塗亮的字不要抓。
 2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
 4. 完全沒有紅筆、螢光筆或其他標記時回傳空陣列並在 summary 說明。
@@ -630,28 +631,44 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       throw new Error(firstErr?.reason?.message || "Gemini API 呼叫失敗");
     }
     const failedSections = sectionResults.length - okSections.length;
-    const stage1 = { summary: (okSections.find((r) => r.value.summary)?.value.summary || "") + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : ""), items: [] };
+    /* 去重正規化：carry...through 與 carry through 視為同一個 */
+    const normTermKey = (t) => String(t || "").trim().toLowerCase()
+      .replace(/[.\u2026]+/g, " ")
+      .replace(/[^a-z0-9'\- ]+/g, " ")
+      .replace(/\s+/g, " ").trim();
+    /* 顯示寫法統一：片語型態一律用 ... 連接（如 put...away） */
+    const displayTerm = (t) => String(t || "").trim()
+      .replace(/\s*[.\u2026]{2,}\s*/g, "...")
+      .replace(/\s+/g, " ");
+    const stage1 = { summary: "", items: [] };
     const seenTerms = new Map();
     for (const r of okSections) {
       for (const x of (r.value.items || [])) {
         if (!x || !String(x.term || "").trim()) continue;
-        const key = String(x.term).trim().toLowerCase();
+        const key = normTermKey(x.term);
+        if (!key) continue;
         const richness = String(x.meaning_hint || "").length + String(x.context_original || "").length;
         if (!seenTerms.has(key)) {
           seenTerms.set(key, stage1.items.length);
-          stage1.items.push(x);
+          stage1.items.push({ ...x, term: displayTerm(x.term) });
         } else {
           const idx = seenTerms.get(key);
           const prev = stage1.items[idx];
           const prevRichness = String(prev.meaning_hint || "").length + String(prev.context_original || "").length;
-          if (richness > prevRichness) stage1.items[idx] = x;
+          /* 保留內容較完整的；顯示寫法優先保留帶 ... 的片語型態 */
+          const keepTerm = prev.term.includes("...") ? prev.term : displayTerm(x.term);
+          if (richness > prevRichness) stage1.items[idx] = { ...x, term: keepTerm };
+          else if (keepTerm !== prev.term) stage1.items[idx] = { ...prev, term: keepTerm };
         }
       }
     }
+    stage1.summary = stage1.items.length
+      ? `共辨識出 ${stage1.items.length} 個單字，請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
+      : "";
     const terms = stage1.items;
     if (!terms.length) {
       state.extractedItems = [];
-      $("extractSummary").textContent = stage1.summary || "沒有抓到標記單字，請確認照片中有紅筆或螢光筆標注。";
+      $("extractSummary").textContent = "沒有抓到標記單字，請確認照片中有紅筆或螢光筆標注。" + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "");
       renderExtractedItems();
       progress.done();
       showToast("沒有抓到標記單字");
