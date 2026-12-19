@@ -748,7 +748,7 @@ ${jsonTail}`;
       }
     }
     stage1.summary = stage1.items.length
-      ? `共辨識出 ${stage1.items.length} 個單字，請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
+      ? `共辨識出 ${stage1.items.length} 個單字，請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "") + "辨識可能多抓或漏抓，存入前請自己檢查，多抓的請手動移除。"
       : "";
     const terms = stage1.items;
     if (!terms.length) {
