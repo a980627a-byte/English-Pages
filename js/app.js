@@ -24,10 +24,11 @@ function showToast(msg) {
    elapsed time toward 90%, hold there, jump to 100% on success. */
 function startAiProgress(id, estSec, stages) {
   const el = $(id);
-  if (!el) return { done() {}, fail() {} };
+  if (!el) return { done() {}, fail() {}, phase() {}, note() {} };
   const fill = el.querySelector(".ai-progress-bar i");
   const label = el.querySelector(".ai-progress-label");
   clearInterval(el._aiTimer);
+  let noteText = "";
   const t0 = Date.now();
   el.classList.remove("hidden");
   const tick = () => {
@@ -36,19 +37,21 @@ function startAiProgress(id, estSec, stages) {
     if (fill) fill.style.width = pct + "%";
     let stage = stages[0][1];
     for (const [at, text] of stages) if (elapsed / estSec >= at) stage = text;
-    if (label) label.textContent = `${stage}… 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）`;
+    if (label) label.textContent = noteText || `${stage}… 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）`;
   };
   tick();
   el._aiTimer = setInterval(tick, 200);
   return {
+    note(text) { noteText = text || ""; },
     phase(text, est2) {
+      noteText = "";
       const t1 = Date.now();
       clearInterval(el._aiTimer);
       const tick2 = () => {
         const e1 = (t1 - t0) / 1000, e2 = (Date.now() - t1) / 1000;
         const pct = Math.min(90, 45 + Math.floor((e2 / (est2 || 15)) * 45));
         if (fill) fill.style.width = pct + "%";
-        if (label) label.textContent = `${text}… 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）`;
+        if (label) label.textContent = noteText || `${text}… 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）`;
       };
       tick2();
       el._aiTimer = setInterval(tick2, 200);
@@ -473,6 +476,9 @@ async function cropImageSections(dataUrl) {
   return sections;
 }
 
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const isRateLimitErr = (err) => err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(err?.message || "");
+
 async function callGeminiJson(apiKey, parts) {
   const candidateModels = ["gemini-3.5-flash-lite"];
   let lastErr = "Gemini API 呼叫失敗";
@@ -491,8 +497,11 @@ async function callGeminiJson(apiKey, parts) {
       return JSON.parse(rawText);
     }
     lastErr = body.error?.message || `HTTP ${gRes.status}`;
+    var lastStatus = gRes.status;
   }
-  throw new Error(lastErr);
+  const err = new Error(lastErr);
+  err.status = lastStatus;
+  throw err;
 }
 
 /* 串流生成：邊收邊把完整的 item 物件解析出來，逐張回呼顯示 */
@@ -507,7 +516,9 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error?.message || `HTTP ${res.status}`);
+    const err = new Error(body.error?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   let buf = "";
   let scanPos = 0;
@@ -619,7 +630,7 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       const wholeData = String(state.currentImageDataUrls[i] || "").split(",")[1] || "";
       if (wholeData) {
         const whereWhole = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
-        sectionJobs.push(callGeminiJson(apiKey, [
+        sectionJobs.push(() => callGeminiJson(apiKey, [
           { text: `這是${whereWhole}整張照片，抓整張所有標記。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
         ]));
@@ -627,13 +638,32 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       sections.forEach((data, si) => {
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
         const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的標記。\n` : "";
-        sectionJobs.push(callGeminiJson(apiKey, [
+        sectionJobs.push(() => callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
         ]));
       });
     }
-    const sectionResults = await Promise.allSettled(sectionJobs);
+    /* 錯開送出，避免同一瞬間爆發撞到每分鐘請求上限 */
+    let sectionResults = await Promise.allSettled(sectionJobs.map(async (job, ji) => {
+      if (ji) await sleepMs(ji * 400);
+      return job();
+    }));
+    /* 失敗的區塊等待後自動重試一次，不直接放棄 */
+    const failedIdx = sectionResults.map((r, ri) => r.status === "rejected" ? ri : -1).filter((ri) => ri >= 0);
+    if (failedIdx.length) {
+      const rateLimited = failedIdx.some((ri) => isRateLimitErr(sectionResults[ri].reason));
+      progress.note(rateLimited
+        ? `請求太頻繁，等待後重試 ${failedIdx.length} 個區塊…`
+        : `有 ${failedIdx.length} 個區塊失敗，等待後重試…`);
+      await sleepMs(rateLimited ? 8000 : 4000);
+      const retryResults = await Promise.allSettled(failedIdx.map(async (ri, k) => {
+        if (k) await sleepMs(k * 500);
+        return sectionJobs[ri]();
+      }));
+      retryResults.forEach((r, k) => { sectionResults[failedIdx[k]] = r; });
+      progress.note("");
+    }
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
       const firstErr = sectionResults.find((r) => r.status === "rejected");
@@ -752,21 +782,40 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       doneCount++;
       progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
     };
-    /* 一次生成全部單字，串流逐張填入；失敗重試一次 */
+    /* 一次生成全部單字，串流逐張填入 */
     let streamErr = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(terms) }], fillOne);
+    } catch (err) {
+      streamErr = err;
+    }
+    /* 串流結束後檢查還沒填的卡，自動補生成剩下的，不留空白 */
+    const missingTerms = () => terms.filter((t, ti) =>
+      state.extractedItems.some((x) => x._pending && x._uid === ti));
+    for (let attempt = 0; attempt < 2 && missingTerms().length; attempt++) {
+      const missing = missingTerms();
+      const waitMs = attempt === 0
+        ? (isRateLimitErr(streamErr) ? 8000 : 2000)
+        : (isRateLimitErr(streamErr) ? 8000 : 4000);
+      progress.note(isRateLimitErr(streamErr)
+        ? `請求太頻繁，等待後補生成剩餘 ${missing.length} 張…`
+        : `補生成剩餘 ${missing.length} 張卡片中…`);
+      await sleepMs(waitMs);
+      progress.note("");
+      progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中`, 15);
       try {
-        const emitted = await callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(terms) }], fillOne);
-        if (!emitted) throw new Error("生成結果是空的");
-        streamErr = null;
-        break;
+        const data = await callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(missing) }]);
+        for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
+        streamErr = missingTerms().length ? new Error("生成結果不完整") : null;
       } catch (err) {
         streamErr = err;
       }
     }
-    if (streamErr) {
+    if (missingTerms().length) {
       failedBatches = 1;
-      lastGenErr = streamErr.message || "";
+      lastGenErr = isRateLimitErr(streamErr)
+        ? "請求太頻繁（額度上限），請稍等一分鐘再試"
+        : (streamErr?.message || "生成結果不完整");
       state.extractedItems.forEach((cur, idx) => {
         if (cur._pending) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(idx); }
       });
