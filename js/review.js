@@ -211,10 +211,18 @@ function renderReviewStage() {
           }
           ${card.handwritten_note ? `<div class="detail-block"><strong>筆記補充：</strong>${escapeHtml(card.handwritten_note)}</div>` : ""}
           ${
-            card.context_sentence
+            card.original_sentence
               ? `<div class="detail-block">
-                   <strong>原題例句：</strong>${escapeHtml(card.context_sentence)}
-                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence()">朗讀</button>
+                   <strong>原文例句：</strong>${escapeHtml(card.original_sentence)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('original_sentence')">朗讀</button>
+                 </div>`
+              : ""
+          }
+          ${
+            (card.example_sentence || card.context_sentence)
+              ? `<div class="detail-block">
+                   <strong>補充例句：</strong>${escapeHtml(card.example_sentence || card.context_sentence)}
+                   <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('example_sentence')">朗讀</button>
                  </div>`
               : ""
           }
@@ -278,8 +286,10 @@ function renderSwipeStage() {
           <p class="meaning-zh swipe-meaning">${escapeHtml(card.meaning_zh)}</p>
           ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
           ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
-          ${card.context_sentence ? `<div class="detail-block"><strong>例句：</strong>${escapeHtml(card.context_sentence)}
-            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence()">朗讀</button></div>` : ""}
+          ${card.original_sentence ? `<div class="detail-block"><strong>原文例句：</strong>${escapeHtml(card.original_sentence)}
+            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('original_sentence')">朗讀</button></div>` : ""}
+          ${(card.example_sentence || card.context_sentence) ? `<div class="detail-block"><strong>補充例句：</strong>${escapeHtml(card.example_sentence || card.context_sentence)}
+            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('example_sentence')">朗讀</button></div>` : ""}
           <div class="hint">點卡片翻回正面，左右滑換張</div>
         </div>`}
     </div>
@@ -363,9 +373,11 @@ window.speakCardField = (field) => {
   if (utterances.length) speakUtterances(utterances);
 };
 
-window.speakCardSentence = () => {
+window.speakCardSentence = (field) => {
   const card = state.cards[state.currentIndex];
-  if (card && card.context_sentence) speakEnglish(card.context_sentence);
+  if (!card) return;
+  const text = field === "original_sentence" ? card.original_sentence : (card.example_sentence || card.context_sentence);
+  if (text) speakEnglish(text);
 };
 
 window.speakCardEssay = () => {

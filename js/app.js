@@ -379,8 +379,12 @@ function extractItemHtml(item, idx) {
             <input type="text" value="${escapeHtml(item.handwritten_note || '')}" oninput="updateExtractField(${idx}, 'handwritten_note', this.value)" />
           </div>
           <div class="full">
-            <span class="field-label">原題例句</span>
-            <input type="text" value="${escapeHtml(item.context_sentence || '')}" oninput="updateExtractField(${idx}, 'context_sentence', this.value)" />
+            <span class="field-label">原文例句</span>
+            <input type="text" value="${escapeHtml(item.original_sentence || '')}" oninput="updateExtractField(${idx}, 'original_sentence', this.value)" />
+          </div>
+          <div class="full">
+            <span class="field-label">補充例句</span>
+            <input type="text" value="${escapeHtml(item.example_sentence || item.context_sentence || '')}" oninput="updateExtractField(${idx}, 'example_sentence', this.value)" />
           </div>
           <div class="full">
             <span class="field-label">同義字</span>
@@ -755,11 +759,11 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
 1. 輸入的 variants 是同一個字在照片不同區塊抓到的寫法變形（如 assigned/assign），請依 context_original 原句中的實際用法判斷最合理的 term 寫法：動詞用原形、ed/ing 形容詞保留原樣、名詞用單數；沒有原句時用最接近原形的寫法。term 只能是 variants 其中之一或其正確原形。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
-2. context_sentence 必須含兩部分用「 / 」分隔且都附中文翻譯：有 context_original 時先放「原文：原句（翻譯）」，再放「補充例句：學測常考例句（翻譯）」；沒有原文就只放補充例句。cloze_sentence 把其中一句目標字換成 _____ 並附完整中文翻譯。
+2. 例句分兩個欄位且都附中文翻譯：original_sentence 放照片原文句（有 context_original 才填，格式「原句（翻譯）」，沒有就空字串）；example_sentence 放一句學測常考補充例句（格式「例句（翻譯）」）。不要加「原文：」「補充例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
 5. word_family、confusable_words、synonyms 依「英文 詞性 中文」；collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
-請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     let doneCount = 0;
     let failedBatches = 0;
     let lastGenErr = "";
@@ -897,7 +901,8 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
 1. **動詞一律輸出原形（base form）**：不論輸入是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
 2. \`meaning_zh\` 放核心中文解釋；\`handwritten_note\` 專門補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複中文意思。
 3. **例句全部都要附上中文翻譯**：
-   - \`context_sentence\`：補充一句該單字在學測程度最常考的道地英文例句，格式：\`補充例句：Regular exercise takes effect gradually.（規律運動會逐漸產生效果。）\`
+   - \`original_sentence\`：輸入生成沒有原文，一律空字串。
+   - \`example_sentence\`：補充一句該單字在學測程度最常考的道地英文例句，格式：\`Regular exercise takes effect gradually.（規律運動會逐漸產生效果。）\`，不要加前綴。
    - \`cloze_sentence\`：將上述例句中對應的目標單字/片語替換成 \`_____\`，**同樣必須附上完整中文翻譯**（格式：\`英文挖空句（中文翻譯）\`）。
 4. **自動補完學測考點網（極重要）**：
    - \`ceec_level\`：標出大考中心詞彙參考分級（請統一輸出 \`Level 1\`、\`Level 2\`、\`Level 3\`、\`Level 4\`、\`Level 5\`、\`Level 6\` 或 \`常用片語\`）。
@@ -913,7 +918,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
    - \`collocations\`：列出該單字最常見的大考高頻搭配詞（1–3 組），依「英文搭配詞 中文」順序（例如 \`be exhausted by 因…筋疲力盡 / adapt to 適應\`）。
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
-請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const candidateModels = ["gemini-3.5-flash-lite"];
     let gData = null;
     let lastErr = "Gemini API 呼叫失敗";
@@ -1005,7 +1010,8 @@ function renderLibrary(cards) {
         ${c.confusable_words ? `<div style="font-size:0.84rem;color:var(--red);">易混淆：${escapeHtml(c.confusable_words)}</div>` : ""}
         ${c.collocations ? `<div style="font-size:0.84rem;">搭配詞：${escapeHtml(c.collocations)}</div>` : ""}
         ${c.handwritten_note ? `<div style="font-size:0.84rem;color:var(--ink-muted);">筆記：${escapeHtml(c.handwritten_note)}</div>` : ""}
-        ${c.context_sentence ? `<div style="font-size:0.84rem;">例句：${escapeHtml(c.context_sentence)}</div>` : ""}
+        ${c.original_sentence ? `<div style="font-size:0.84rem;">原文例句：${escapeHtml(c.original_sentence)}</div>` : ""}
+        ${(c.example_sentence || c.context_sentence) ? `<div style="font-size:0.84rem;">補充例句：${escapeHtml(c.example_sentence || c.context_sentence)}</div>` : ""}
         <div class="vocab-card-actions">
           <button class="btn btn-sm btn-outline" type="button" onclick="speakCardFromLibrary(${c.id})">發音</button>
           ${c.notes && c.notes.length ? `<button class="btn btn-sm btn-outline" type="button" onclick="openLibraryNoteModal(${c.id})">原圖</button>` : ""}

@@ -94,6 +94,8 @@ window.VocabStore = (() => {
         if (item.handwritten_note && !existing.handwritten_note.includes(item.handwritten_note)) {
           existing.handwritten_note = [existing.handwritten_note, item.handwritten_note].filter(Boolean).join("；");
         }
+        existing.original_sentence = existing.original_sentence || (item.original_sentence || "").trim();
+        existing.example_sentence = existing.example_sentence || (item.example_sentence || "").trim();
         existing.context_sentence = existing.context_sentence || (item.context_sentence || "").trim();
         existing.synonyms = existing.synonyms || (item.synonyms || "").trim();
         if (existing.ceec_level_source !== "manual" && item.ceec_level) {
@@ -120,6 +122,8 @@ window.VocabStore = (() => {
           phonetic: (item.phonetic || "").trim(),
           meaning_zh: meaningZh,
           handwritten_note: (item.handwritten_note || "").trim(),
+          original_sentence: (item.original_sentence || "").trim(),
+          example_sentence: (item.example_sentence || "").trim(),
           context_sentence: (item.context_sentence || "").trim(),
           cloze_sentence: (item.cloze_sentence || "").trim(),
           synonyms: (item.synonyms || "").trim(),
@@ -154,7 +158,7 @@ window.VocabStore = (() => {
     const query = q.trim().toLowerCase();
     if (query) {
       cards = cards.filter((c) =>
-        [c.term, c.meaning_zh, c.handwritten_note, c.context_sentence, c.secondary_meaning, c.confusable_words, c.collocations]
+        [c.term, c.meaning_zh, c.handwritten_note, c.original_sentence, c.example_sentence, c.context_sentence, c.secondary_meaning, c.confusable_words, c.collocations]
           .some((v) => String(v || "").toLowerCase().includes(query))
       );
     }
