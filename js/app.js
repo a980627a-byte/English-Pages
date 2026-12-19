@@ -430,7 +430,36 @@ window.updatePosPhonetic = (idx, val) => {
   state.extractedItems[idx].phonetic = parts.slice(1).join(" ");
 };
 
-async function callGeminiJson(apiKey, parts, candidateModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]) {
+/* 把一張照片切成上/中/下三個重疊區塊，放大並加強對比與飽和度，讓紅筆與螢光筆標記更明顯 */
+async function cropImageSections(dataUrl) {
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = reject;
+    im.src = dataUrl;
+  });
+  const W = img.naturalWidth || img.width;
+  const H = img.naturalHeight || img.height;
+  if (!W || !H) return [String(dataUrl || "").split(",")[1] || ""];
+  const starts = [0, 0.3, 0.6];
+  const sections = [];
+  for (const start of starts) {
+    const sy = Math.floor(H * start);
+    const sh = Math.min(H - sy, Math.ceil(H * 0.42));
+    const scale = Math.min(2, Math.max(1, 1800 / W));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(W * scale);
+    canvas.height = Math.round(sh * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.filter = "contrast(1.25) saturate(1.7) brightness(1.02)";
+    ctx.drawImage(img, 0, sy, W, sh, 0, 0, canvas.width, canvas.height);
+    sections.push(canvas.toDataURL("image/jpeg", 0.92).split(",")[1] || "");
+  }
+  return sections;
+}
+
+async function callGeminiJson(apiKey, parts) {
+  const candidateModels = ["gemini-3.5-flash-lite"];
   let lastErr = "Gemini API 呼叫失敗";
   for (const modelName of candidateModels) {
     const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -487,11 +516,50 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 4. 完全沒有紅筆、螢光筆或其他標記時回傳空陣列並在 summary 說明。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 請只回傳純 JSON：{"summary":"...","items":[{"term":"","meaning_hint":"","context_original":""}]}`;
-    const stage1 = await callGeminiJson(apiKey, [
-      { text: stage1Prompt },
-      ...state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } })),
-    ]);
-    const terms = (stage1.items || []).filter((x) => x && String(x.term || "").trim());
+    /* 每張照片切成上/中/下三個重疊區塊，平行辨識後合併去重 */
+    const sectionJobs = [];
+    for (let i = 0; i < state.currentImageDataUrls.length; i++) {
+      let sections;
+      try {
+        sections = await cropImageSections(state.currentImageDataUrls[i]);
+      } catch (e) {
+        sections = [String(state.currentImageDataUrls[i] || "").split(",")[1] || ""];
+      }
+      sections.forEach((data, si) => {
+        const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
+        const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的標記。\n` : "";
+        sectionJobs.push(callGeminiJson(apiKey, [
+          { text: part + stage1Prompt },
+          { inline_data: { mime_type: "image/jpeg", data } },
+        ]));
+      });
+    }
+    const sectionResults = await Promise.allSettled(sectionJobs);
+    const okSections = sectionResults.filter((r) => r.status === "fulfilled");
+    if (!okSections.length) {
+      const firstErr = sectionResults.find((r) => r.status === "rejected");
+      throw new Error(firstErr?.reason?.message || "Gemini API 呼叫失敗");
+    }
+    const failedSections = sectionResults.length - okSections.length;
+    const stage1 = { summary: (okSections.find((r) => r.value.summary)?.value.summary || "") + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : ""), items: [] };
+    const seenTerms = new Map();
+    for (const r of okSections) {
+      for (const x of (r.value.items || [])) {
+        if (!x || !String(x.term || "").trim()) continue;
+        const key = String(x.term).trim().toLowerCase();
+        const richness = String(x.meaning_hint || "").length + String(x.context_original || "").length;
+        if (!seenTerms.has(key)) {
+          seenTerms.set(key, stage1.items.length);
+          stage1.items.push(x);
+        } else {
+          const idx = seenTerms.get(key);
+          const prev = stage1.items[idx];
+          const prevRichness = String(prev.meaning_hint || "").length + String(prev.context_original || "").length;
+          if (richness > prevRichness) stage1.items[idx] = x;
+        }
+      }
+    }
+    const terms = stage1.items;
     if (!terms.length) {
       state.extractedItems = [];
       $("extractSummary").textContent = stage1.summary || "沒有抓到標記單字，請確認照片中有紅筆或螢光筆標注。";
@@ -513,25 +581,42 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
 請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const batches = [];
     for (let i = 0; i < terms.length; i += 5) batches.push(terms.slice(i, i + 5));
-    const results = await Promise.allSettled(batches.map((batch) =>
-      callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ["gemini-3.5-flash-lite", "gemini-3.8-flash"])
-    ));
+    const genBatch = async (batch) => {
+      const data = await callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }]);
+      if (!Array.isArray(data.items) || !data.items.length) throw new Error("生成結果是空的");
+      return data.items;
+    };
+    const results = await Promise.allSettled(batches.map((batch) => genBatch(batch)));
     const items = [];
     let failedBatches = 0;
-    results.forEach((r, bi) => {
-      if (r.status === "fulfilled" && Array.isArray(r.value.items) && r.value.items.length) {
-        items.push(...r.value.items);
-      } else {
-        failedBatches++;
-        for (const t of batches[bi]) items.push({ term: t.term, meaning_zh: t.meaning_hint || "" });
+    let lastGenErr = "";
+    for (let bi = 0; bi < results.length; bi++) {
+      const r = results[bi];
+      if (r.status === "fulfilled") {
+        items.push(...r.value);
+        continue;
       }
-    });
+      /* 失敗的批拆成 2 個一組，依序重試 */
+      lastGenErr = r.reason?.message || lastGenErr;
+      let batchFailed = false;
+      for (let i = 0; i < batches[bi].length; i += 2) {
+        const small = batches[bi].slice(i, i + 2);
+        try {
+          items.push(...await genBatch(small));
+        } catch (err) {
+          batchFailed = true;
+          lastGenErr = err.message || lastGenErr;
+          for (const t of small) items.push({ term: t.term, meaning_zh: t.meaning_hint || "" });
+        }
+      }
+      if (batchFailed) failedBatches++;
+    }
 
     state.extractedItems = items.map((item) => applyCeecLevel({ ...item, _selected: true }));
     $("extractSummary").textContent = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     renderExtractedItems();
     progress.done();
-    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（${failedBatches} 批生成失敗，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
+    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（${failedBatches} 批生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
     showToast("辨識錯誤：" + err.message);
@@ -623,7 +708,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
-    const candidateModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+    const candidateModels = ["gemini-3.5-flash-lite"];
     let gData = null;
     let lastErr = "Gemini API 呼叫失敗";
     for (const modelName of candidateModels) {
