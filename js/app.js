@@ -5,6 +5,7 @@ const state = {
   selectedFileName: "",
   currentSourceTag: "歷屆學測",
   extractedItems: [],
+  captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
   libraryFilter: "all",
   libraryCardsMap: new Map(),
   notesMap: new Map(),
@@ -590,8 +591,9 @@ async function runExtraction() {
   btn.disabled = true;
   btn.textContent = "壓縮並辨識筆記中...";
   const imgCount = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs.length : 1;
+  const wordListMode = state.captureMode === "wordlist";
   const progress = startAiProgress("extractProgress", imgCount > 1 ? 20 : 12, [
-    [0, "上傳圖片中"], [0.15, "第一段：抓標記單字中"], [0.95, "快好了"],
+    [0, "上傳圖片中"], [0.15, wordListMode ? "第一段：抓全部單字中" : "第一段：抓標記單字中"], [0.95, "快好了"],
   ]);
 
   try {
@@ -611,16 +613,25 @@ async function runExtraction() {
     state.currentImageDataUrl = state.currentImageDataUrls[0] || "";
     const customHint = ($("customHintInput")?.value || "").trim();
 
-    /* 第一段：只抓標記清單（快） */
-    const stage1Prompt = `你是一位專精台灣高中「學測英文」的筆記整理助教。這一段只做一件事：把照片中被標記的單字/片語全部列出來，不要生成卡片內容。
+    /* 第一段：只抓單字清單（快）。訂正辨識只抓紅筆/螢光筆標記；單字清單辨識抓全部英文單字 */
+    const twoPages = rawBlobs.length > 1 ? "這次有兩張照片，請合併看，同一個單字不要重複列。" : "";
+    const jsonTail = `${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}\n請只回傳純 JSON：{"summary":"...","items":[{"term":"","meaning_hint":"","context_original":""}]}`;
+    const stage1Prompt = wordListMode
+      ? `你是一位專精台灣高中「學測英文」的筆記整理助教。這一段只做一件事：把照片中所有的英文單字/片語全部列出來，不要生成卡片內容。這是單字清單照片（手寫或印刷的單字表），不管有沒有標記、什麼筆寫的，全部都要抓。
+${twoPages}規則：
+1. **圖中每一個英文單字/片語都要抓（最高優先級，絕對不可遺漏）**：逐行由上到下掃描整張，包含邊欄與空白處；先數總數，列出數量必須對上，對不上重新掃描補齊。旁邊的中文翻譯/筆記不要當成單字抓，但可放進 meaning_hint。編號、頁碼、標題裡的英文也抓；同一個字重複出現只列一次。
+2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。
+3. 每個項目附：meaning_hint（字旁中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
+4. 完全沒有英文單字時回傳空陣列並在 summary 說明。
+${jsonTail}`
+      : `你是一位專精台灣高中「學測英文」的筆記整理助教。這一段只做一件事：把照片中被標記的單字/片語全部列出來，不要生成卡片內容。
 ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請合併看，跨頁文章與標記連起來理解，同一個單字不要重複列。" : ""}規則：
-1. **有紅筆標記或任何顏色螢光筆標注的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆直接畫在字上的底線、圈字、星號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。藍筆明顯標記也一併擷取；沒有標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定寧可多抓不要漏。一頁可能近二十個標記，不可只挑幾個。
+1. **只有紅筆標記或任何顏色螢光筆標注的單字或片語才抓，而且一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆直接畫在字上的底線、圈字、星號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。**鉛筆底線、鉛筆圈字、黑筆底線、黑筆手寫、藍筆標記都不算標記，不要抓**（例如只有鉛筆底線的 rankings 不要抓）；沒有紅筆/螢光筆標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定時，紅筆/螢光筆的寧可多抓不要漏，鉛筆/黑筆的不要抓。一頁可能近二十個標記，不可只挑幾個。
 1b. **只抓被標記的部分，不可擴大**：term 只能是被紅筆/螢光筆直接標到的字或片語本身，不要把前後沒被標到的字一起抓進來（例如只有 deal 被塗亮，term 就是 deal，不可寫成 a great deal of effort）。**箭頭、打勾、圈選項字母（A/B/C/D）、刪除線或任何只是穿過/碰到某個字的線條，都不算標記那個字**——只有底線、圈字、塗亮直接作用在字上才算；被箭頭或打勾碰到但本身沒有底線/圈/塗亮的字不要抓。
 2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
-4. 完全沒有紅筆、螢光筆或其他標記時回傳空陣列並在 summary 說明。
-${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
-請只回傳純 JSON：{"summary":"...","items":[{"term":"","meaning_hint":"","context_original":""}]}`;
+4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
+${jsonTail}`;
     /* 每張照片切成上/中/下三個重疊區塊，平行辨識後合併去重 */
     const sectionJobs = [];
     for (let i = 0; i < state.currentImageDataUrls.length; i++) {
@@ -635,13 +646,13 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
       if (wholeData) {
         const whereWhole = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
         sectionJobs.push(() => callGeminiJson(apiKey, [
-          { text: `這是${whereWhole}整張照片，抓整張所有標記。\n` + stage1Prompt },
+          { text: `這是${whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
         ]));
       }
       sections.forEach((data, si) => {
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
-        const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的標記。\n` : "";
+        const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的${wordListMode ? "英文單字" : "標記"}。\n` : "";
         sectionJobs.push(() => callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
@@ -742,10 +753,10 @@ ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
     const terms = stage1.items;
     if (!terms.length) {
       state.extractedItems = [];
-      $("extractSummary").textContent = "沒有抓到標記單字，請確認照片中有紅筆或螢光筆標注。" + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "");
+      $("extractSummary").textContent = (wordListMode ? "沒有抓到英文單字，請確認照片中有單字清單。" : "沒有抓到標記單字，請確認照片中有紅筆或螢光筆標注。") + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "");
       renderExtractedItems();
       progress.done();
-      showToast("沒有抓到標記單字");
+      showToast(wordListMode ? "沒有抓到英文單字" : "沒有抓到標記單字");
       return;
     }
 
@@ -1118,6 +1129,17 @@ function bindEvents() {
     });
   });
 
+  const setCaptureMode = (mode) => {
+    state.captureMode = mode;
+    $("modeCorrectionBtn")?.classList.toggle("active", mode === "correction");
+    $("modeWordListBtn")?.classList.toggle("active", mode === "wordlist");
+    const hint = $("captureModeHint");
+    if (hint) hint.textContent = mode === "wordlist"
+      ? "單字清單辨識：上傳寫滿單字的照片，圖中所有英文單字全部抓下來生成卡片。"
+      : "訂正辨識：只抓紅筆與螢光筆標記的單字，鉛筆、黑筆不抓。";
+  };
+  $("modeCorrectionBtn")?.addEventListener("click", () => setCaptureMode("correction"));
+  $("modeWordListBtn")?.addEventListener("click", () => setCaptureMode("wordlist"));
   $("extractBtn").addEventListener("click", runExtraction);
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
 

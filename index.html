@@ -62,6 +62,12 @@
             <h2>1. 拍下訂正筆記</h2>
             <p class="hint">拍攝畫線、圈選或寫了中文的考卷筆記，系統會只抓你標記的單字片語，並依大考中心 Level 1–6 自動區分拼寫或閱讀策略。</p>
 
+            <div class="quiz-seg" role="tablist" aria-label="辨識模式" style="margin-bottom:12px;">
+              <button id="modeCorrectionBtn" class="active" type="button">訂正辨識</button>
+              <button id="modeWordListBtn" type="button">單字清單辨識</button>
+            </div>
+            <p id="captureModeHint" class="hint">訂正辨識：只抓紅筆與螢光筆標記的單字，鉛筆、黑筆不抓。</p>
+
             <div class="upload-actions">
               <label class="btn btn-primary btn-lg upload-label">
                 開啟相機拍照
