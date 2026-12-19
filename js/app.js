@@ -41,6 +41,18 @@ function startAiProgress(id, estSec, stages) {
   tick();
   el._aiTimer = setInterval(tick, 200);
   return {
+    phase(text, est2) {
+      const t1 = Date.now();
+      clearInterval(el._aiTimer);
+      const tick2 = () => {
+        const e1 = (t1 - t0) / 1000, e2 = (Date.now() - t1) / 1000;
+        const pct = Math.min(90, 45 + Math.floor((e2 / (est2 || 15)) * 45));
+        if (fill) fill.style.width = pct + "%";
+        if (label) label.textContent = `${text}… 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）`;
+      };
+      tick2();
+      el._aiTimer = setInterval(tick2, 200);
+    },
     done() {
       clearInterval(el._aiTimer);
       if (fill) fill.style.width = "100%";
@@ -418,17 +430,40 @@ window.updatePosPhonetic = (idx, val) => {
   state.extractedItems[idx].phonetic = parts.slice(1).join(" ");
 };
 
+async function callGeminiJson(apiKey, parts, candidateModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]) {
+  let lastErr = "Gemini API 呼叫失敗";
+  for (const modelName of candidateModels) {
+    const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: { responseMimeType: "application/json" },
+      }),
+    });
+    const body = await gRes.json();
+    if (gRes.ok) {
+      const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+      return JSON.parse(rawText);
+    }
+    lastErr = body.error?.message || `HTTP ${gRes.status}`;
+  }
+  throw new Error(lastErr);
+}
+
 async function runExtraction() {
   if (!state.selectedBlob) return;
   const btn = $("extractBtn");
   btn.disabled = true;
   btn.textContent = "壓縮並辨識筆記中...";
   const imgCount = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs.length : 1;
-  const progress = startAiProgress("extractProgress", imgCount > 1 ? 40 : 25, [
-    [0, "上傳圖片中"], [0.15, "辨識標記中"], [0.6, "整理考點中"], [0.95, "快好了，整理最後結果中"],
+  const progress = startAiProgress("extractProgress", imgCount > 1 ? 20 : 12, [
+    [0, "上傳圖片中"], [0.15, "第一段：抓標記單字中"], [0.95, "快好了"],
   ]);
 
   try {
+    const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
+    if (!apiKey) throw new Error("請先設定並儲存 Gemini API Key");
     const rawBlobs = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs : [state.selectedBlob];
     state.currentImageDataUrls = [];
     for (const rawBlob of rawBlobs) {
@@ -442,71 +477,61 @@ async function runExtraction() {
     }
     state.currentImageDataUrl = state.currentImageDataUrls[0] || "";
     const customHint = ($("customHintInput")?.value || "").trim();
-    const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。
-${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請把兩頁合併成一份內容一起看，跨頁的文章、題目與標記要連起來理解，結果合併成一份清單，同一個單字不要重複列。" : ""}請仔細觀察這張學測英文考卷、模考題本或筆記照片，並遵守以下規則：
-1. **有紅筆標記或任何顏色螢光筆標注的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏任何一個）**：不論該單字或片語出現在印刷文章中，還是手寫在空白處、邊欄、題號旁、選項旁的補充單字，只要有任何紅筆痕跡（紅筆畫底線、紅筆圈起來、紅筆打勾／打星號、紅筆箭頭、紅筆重點符號、或紅筆手寫的英文／中文翻譯筆記），**務必逐一完整擷取，一個都不能漏**。**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）標注也同樣全部抓**：螢光筆畫線、圈起來、塗亮／塗底色的單字或片語都要逐一擷取；**就算整張照片只有螢光筆標注、完全沒有紅筆，也要把螢光筆標注的全部抓出來，不可以因為沒有紅筆就少抓或回傳空清單**。藍筆明顯標記的單字也一併擷取；沒有任何標記的普通印刷單字則不要抓。**防漏抓掃描流程（務必照做）**：先把整張照片所有紅筆與任何顏色螢光筆標記逐一數出總數，再由上到下逐行掃描整張照片——包含文章內文、題目、**選項區（A/B/C/D 每個選項都要看）**、邊欄與空白處——把每個標記對應的單字/片語逐一列出；**最後核對：列出的項目數必須與先前數出的標記總數對上，對不上就重新掃描補齊，不可直接輸出**。螢光筆只塗到字的一半、顏色很淡、或標記被陰影/反光蓋住一部分的，也算有標記，要抓；不確定有沒有標記的，寧可多抓也不要漏抓。一頁標記可能多達二十個左右，不可因為數量多就只挑幾個列。
-2. 若使用者在某字旁邊寫了紅字或手寫中文意思，請將該中文意思經過判斷與整理後，直接作為核心中文解釋放入 \`meaning_zh\`（例如 \`因…筋疲力盡\`）；\`handwritten_note\` 則專門用來補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複抄寫紅字中文。
-3. **動詞一律輸出原形（base form）**：不論照片中是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
-4. **例句與原文擷取（不管什麼例句全部都要附上中文翻譯）**：
-   - \`context_sentence\`：**必須同時包含兩部分**（中間用 \` / \` 分隔，且每句都必須附上中文翻譯）：
-     1. **圖片原文例句**：從圖片該題目或文章中擷取包含該字的原句（若圖片中該字為手寫補充、無印刷原文，則省略此項）。
-     2. **額外造句例句**：再額外補充一句該單字在學測程度最常考的道地英文例句。
-     - 格式範例：\`原文：The policy will take effect next month.（這項政策將於下個月生效。） / 補充例句：Regular exercise takes effect gradually.（規律運動會逐漸產生效果。）\`
-   - \`cloze_sentence\`：將上述其中一句例句中對應的目標單字/片語替換成 \`_____\`，**同樣必須附上完整中文翻譯**（格式：\`英文挖空句（中文翻譯）\`）。
-5. **自動補完學測考點網（極重要）**：
-   - \`ceec_level\`：標出大考中心詞彙參考分級（請統一輸出 \`Level 1\`、\`Level 2\`、\`Level 3\`、\`Level 4\`、\`Level 5\`、\`Level 6\` 或 \`常用片語\`）。
-   - \`study_strategy\`：
-     - 若為 \`Level 3\` 或 \`Level 4\` 核心字，必須標記為「必須會拼寫（應付中譯英與作文）」。
-     - 若為 \`Level 5\` 或 \`Level 6\` 進階字，必須標記為「閱讀看懂即可」。
-     - 若為 \`Level 1\` 或 \`Level 2\`，標記為「基礎必熟」。
-     - 若為 \`常用片語\`，標記為「必須會拼寫與介系詞搭配」。
-   - \`secondary_meaning\`：若此字在學測常考「熟詞僻義」（如 address=處理/演講、harbor=心懷、coin=創造新詞），請務必寫出！
-   - \`polysemy\`：重要一字多義，單字和片語都要檢查。若此單字或片語在學測程度有多個重要、可能會考的意思，請列出最多 3 個，單字每個標詞性，格式如「n. 書本；v. 預訂」；片語直接列意思，如 call for 列「需要、要求；去接人、領取；號召、呼籲」，take off 列「起飛；脫下；突然走紅」。只有一個意思就留空，不要硬湊，也不要跟 meaning_zh 和 secondary_meaning 重複。
-   - \`word_family\`：列出詞性家族，請務必依「英文 詞性 中文」順序（例如 \`vague (adj.) 模糊的 / vaguely (adv.) 模糊地\`）。
-   - \`confusable_words\`：若有形近或易混淆字（如 adapt/adopt/adept），請務必依「英文 詞性 中文」順序列出對比與口訣（例如 \`adapt (v.) 適應 vs. adopt (v.) 領養、採用 vs. adept (adj.) 熟練的\`）。
-   - \`collocations\`：列出該單字最常見的大考高頻搭配詞（1–3 組），依「英文搭配詞 中文」順序（例如 \`be exhausted by 因…筋疲力盡 / adapt to 適應\`）。
-   - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
-   - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
-6. 若圖片中完全沒有紅筆、螢光筆或其他標記，或無法辨識出英語單字，回傳空陣列 \`items: []\` 並在 \`summary\` 說明原因。
+
+    /* 第一段：只抓標記清單（快） */
+    const stage1Prompt = `你是一位專精台灣高中「學測英文」的筆記整理助教。這一段只做一件事：把照片中被標記的單字/片語全部列出來，不要生成卡片內容。
+${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請合併看，跨頁文章與標記連起來理解，同一個單字不要重複列。" : ""}規則：
+1. **有紅筆標記或任何顏色螢光筆標注的單字或片語一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆畫底線、圈起來、打勾／星號、箭頭、重點符號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。藍筆明顯標記也一併擷取；沒有標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定寧可多抓不要漏。一頁可能近二十個標記，不可只挑幾個。
+2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。
+3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
+4. 完全沒有紅筆、螢光筆或其他標記時回傳空陣列並在 summary 說明。
 ${customHint ? `\n使用者額外補充提示：${customHint}\n` : ""}
-請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
-    const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
-    if (!apiKey) {
-      throw new Error("請先設定並儲存 Gemini API Key");
+請只回傳純 JSON：{"summary":"...","items":[{"term":"","meaning_hint":"","context_original":""}]}`;
+    const stage1 = await callGeminiJson(apiKey, [
+      { text: stage1Prompt },
+      ...state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } })),
+    ]);
+    const terms = (stage1.items || []).filter((x) => x && String(x.term || "").trim());
+    if (!terms.length) {
+      state.extractedItems = [];
+      $("extractSummary").textContent = stage1.summary || "沒有抓到標記單字，請確認照片中有紅筆或螢光筆標注。";
+      renderExtractedItems();
+      progress.done();
+      showToast("沒有抓到標記單字");
+      return;
     }
-    const candidateModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
-    let gData = null;
-    let lastErr = "Gemini API 呼叫失敗";
-    for (const modelName of candidateModels) {
-      const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }, ...state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))] }],
-          generationConfig: { responseMimeType: "application/json" },
-        }),
-      });
-      const body = await gRes.json();
-      if (gRes.ok) {
-        gData = body;
-        break;
+
+    /* 第二段：分批平行生成完整卡片 */
+    progress.phase(`第二段：生成 ${terms.length} 張卡片中`, 15);
+    const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
+規則：
+1. term 照輸入（動詞已原形、ed/ing 形容詞保留）。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
+2. context_sentence 必須含兩部分用「 / 」分隔且都附中文翻譯：有 context_original 時先放「原文：原句（翻譯）」，再放「補充例句：學測常考例句（翻譯）」；沒有原文就只放補充例句。cloze_sentence 把其中一句目標字換成 _____ 並附完整中文翻譯。
+3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
+4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
+5. word_family、confusable_words、synonyms 依「英文 詞性 中文」；collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
+請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","context_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+    const batches = [];
+    for (let i = 0; i < terms.length; i += 5) batches.push(terms.slice(i, i + 5));
+    const results = await Promise.allSettled(batches.map((batch) =>
+      callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ["gemini-3.5-flash-lite", "gemini-3.8-flash"])
+    ));
+    const items = [];
+    let failedBatches = 0;
+    results.forEach((r, bi) => {
+      if (r.status === "fulfilled" && Array.isArray(r.value.items) && r.value.items.length) {
+        items.push(...r.value.items);
+      } else {
+        failedBatches++;
+        for (const t of batches[bi]) items.push({ term: t.term, meaning_zh: t.meaning_hint || "" });
       }
-      lastErr = body.error?.message || `HTTP ${gRes.status}`;
-    }
-    if (!gData) throw new Error(lastErr);
-    const rawText = gData.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    const data = JSON.parse(rawText);
-    data.extractor_mode = "gemini";
+    });
 
-    state.currentSourceTag = data.source_tag;
-    state.extractedItems = (data.items || []).map((item) =>
-      applyCeecLevel({ ...item, _selected: true })
-    );
-
-    $("extractSummary").textContent = data.summary || "已完成辨識，請確認大考分級後存入單字庫：";
+    state.extractedItems = items.map((item) => applyCeecLevel({ ...item, _selected: true }));
+    $("extractSummary").textContent = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     renderExtractedItems();
     progress.done();
-    showToast(`抓出 ${state.extractedItems.length} 個筆記單字`);
+    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（${failedBatches} 批生成失敗，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
     showToast("辨識錯誤：" + err.message);
