@@ -249,7 +249,7 @@ async function handleImagesSelected(files) {
 function renderExtractedItems() {
   const list = $("extractedList");
   if (!state.extractedItems.length) {
-    list.innerHTML = `<div class="empty-state"><p>沒有項目</p><span>你可以點右上角「+ 手動新增」建立單字卡</span></div>`;
+    list.innerHTML = `<div class="empty-state"><p>沒有項目</p><span>在上方輸入英文單字生成單字卡，或上傳照片辨識</span></div>`;
     $("saveBar").classList.add("hidden");
     return;
   }
@@ -518,8 +518,8 @@ async function saveBatchCards() {
   }
 }
 
-async function generateCardFromWord() {
-  const input = $("manualWordInput");
+async function generateCardFromWord(inputId = "manualWordInput", btnId = "manualWordAddBtn") {
+  const input = $(inputId);
   const word = (input?.value || "").trim();
   if (!word) {
     showToast("請先輸入英文單字或片語");
@@ -530,7 +530,7 @@ async function generateCardFromWord() {
     showToast("請先設定並儲存 Gemini API Key");
     return;
   }
-  const btn = $("manualWordAddBtn");
+  const btn = $(btnId);
   btn.disabled = true;
   btn.textContent = "生成中...";
   try {
@@ -754,34 +754,13 @@ function bindEvents() {
   $("extractBtn").addEventListener("click", runExtraction);
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
 
-  $("addManualItemBtn").addEventListener("click", () => {
-    state.extractedItems.push({
-      term: "",
-      pos: "",
-      phonetic: "",
-      meaning_zh: "",
-      handwritten_note: "",
-      context_sentence: "",
-      cloze_sentence: "",
-      synonyms: "",
-      ceec_level: "",
-      ceec_level_source: "",
-      study_strategy: "",
-      secondary_meaning: "",
-      polysemy: "",
-      word_family: "",
-      confusable_words: "",
-      is_essay_vocab: false,
-      essay_template: "",
-      _selected: true,
-    });
-    renderExtractedItems();
-  });
-
-
-  $("manualWordAddBtn").addEventListener("click", generateCardFromWord);
+  $("manualWordAddBtn").addEventListener("click", () => generateCardFromWord());
   $("manualWordInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") generateCardFromWord();
+  });
+  $("homeWordAddBtn").addEventListener("click", () => generateCardFromWord("homeWordInput", "homeWordAddBtn"));
+  $("homeWordInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") generateCardFromWord("homeWordInput", "homeWordAddBtn");
   });
   $("searchInput").addEventListener("input", loadLibrary);
   $("libraryTagFilter").addEventListener("change", loadLibrary);

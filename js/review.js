@@ -8,6 +8,7 @@ const FAMILIARITY_LABELS = {
 };
 
 const state = {
+  mode: "swipe",
   cards: [],
   currentIndex: 0,
   isRevealed: false,
@@ -134,6 +135,7 @@ async function loadReviewCards() {
 }
 
 function renderReviewStage() {
+  if (state.mode === "swipe") { renderSwipeStage(); return; }
   const stage = $("reviewStage");
   if (!state.cards.length || state.currentIndex >= state.cards.length) {
     stage.innerHTML = `
@@ -246,6 +248,82 @@ function renderReviewStage() {
   `;
 }
 
+
+let swipeSuppressClickUntil = 0;
+function renderSwipeStage() {
+  const stage = $("reviewStage");
+  if (!state.cards.length) {
+    stage.innerHTML = `
+      <div class="card review-card empty-state">
+        <p>目前沒有符合條件的單字</p>
+        <span>可調整上方篩選條件，或點擊「重新整理」再複習一次。</span>
+      </div>`;
+    return;
+  }
+  if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
+  const card = state.cards[state.currentIndex];
+  stage.innerHTML = `
+    <div class="card review-card swipe-card" id="swipeCard">
+      <div class="review-meta-row">
+        <span class="stamp stamp-basic">${state.currentIndex + 1} / ${state.cards.length}</span>
+        <button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button>
+      </div>
+      ${!state.isRevealed ? `
+        <div class="swipe-face">
+          <h2 class="term-title swipe-term">${escapeHtml(card.term)}</h2>
+          <div class="term-sub">${escapeHtml([card.pos, card.phonetic].filter(Boolean).join(" "))}</div>
+          <div class="hint">點卡片翻面，左右滑換張</div>
+        </div>` : `
+        <div class="swipe-face swipe-back">
+          <p class="meaning-zh swipe-meaning">${escapeHtml(card.meaning_zh)}</p>
+          ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
+          ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
+          ${card.context_sentence ? `<div class="detail-block"><strong>例句：</strong>${escapeHtml(card.context_sentence)}
+            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence()">朗讀</button></div>` : ""}
+          <div class="hint">點卡片翻回正面，左右滑換張</div>
+        </div>`}
+    </div>
+    <div class="swipe-nav">
+      <button class="btn btn-outline" type="button" onclick="swipeMove(-1)">← 上一張</button>
+      <span class="hint">${state.currentIndex + 1} / ${state.cards.length}</span>
+      <button class="btn btn-primary" type="button" onclick="swipeMove(1)">下一張 →</button>
+    </div>`;
+  const el = $("swipeCard");
+  let startX = null;
+  el.addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (startX === null) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    startX = null;
+    if (Math.abs(dx) > 50) {
+      swipeSuppressClickUntil = Date.now() + 400;
+      window.swipeMove(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
+  el.addEventListener("click", (e) => {
+    if (Date.now() < swipeSuppressClickUntil) return;
+    if (e.target.closest("button, a, input, select, textarea")) return;
+    state.isRevealed = !state.isRevealed;
+    renderReviewStage();
+  });
+}
+
+window.swipeMove = (dir) => {
+  if (!state.cards.length) return;
+  state.currentIndex = (state.currentIndex + dir + state.cards.length) % state.cards.length;
+  state.isRevealed = false;
+  renderReviewStage();
+};
+
+window.setReviewMode = (mode) => {
+  state.mode = mode;
+  state.isRevealed = false;
+  if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
+  $("modeSwipeBtn").classList.toggle("active", mode === "swipe");
+  $("modeFamiliarityBtn").classList.toggle("active", mode === "familiarity");
+  renderReviewStage();
+};
+
 window.restartReview = () => {
   state.currentIndex = 0;
   state.isRevealed = false;
@@ -348,6 +426,17 @@ function closeNoteModal() {
 function setupKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (state.mode === "swipe" && state.cards.length) {
+      if (e.key === "ArrowRight") { e.preventDefault(); window.swipeMove(1); return; }
+      if (e.key === "ArrowLeft") { e.preventDefault(); window.swipeMove(-1); return; }
+      if (e.code === "Space") {
+        e.preventDefault();
+        state.isRevealed = !state.isRevealed;
+        renderReviewStage();
+        return;
+      }
+      return;
+    }
     if (e.code === "Space" && !state.isRevealed && state.cards[state.currentIndex]) {
       e.preventDefault();
       window.revealAnswer();
@@ -365,6 +454,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("reviewTagFilter").addEventListener("change", loadReviewCards);
   $("reviewFamiliarityFilter").addEventListener("change", loadReviewCards);
   $("reloadReviewBtn").addEventListener("click", loadReviewCards);
+  $("modeSwipeBtn").addEventListener("click", () => window.setReviewMode("swipe"));
+  $("modeFamiliarityBtn").addEventListener("click", () => window.setReviewMode("familiarity"));
   $("closeNoteModalBtn").addEventListener("click", closeNoteModal);
   $("closeNoteModalBackdrop").addEventListener("click", closeNoteModal);
   setupKeyboardShortcuts();
