@@ -6,6 +6,7 @@ const state = {
   currentSourceTag: "歷屆學測",
   extractedItems: [],
   suspiciousUids: [], // 核對後可能沒標記的卡片 _uid（只提醒，不自動刪）
+  verifyDone: false, // 核對請求是否已成功完成（失敗/跳過不顯示核對結論）
   extractSummaryBase: "",
   captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
   libraryFilter: "all",
@@ -307,7 +308,9 @@ function refreshExtractSummary() {
     if (state.suspiciousUids.includes(item._uid)) flagged.push(`第${idx + 1}個 ${item.term}`);
   });
   el.textContent = state.extractSummaryBase
-    + (flagged.length ? ` 以下單字可能沒有標記，請自己確認要不要留：${flagged.join("、")}。` : "")
+    + (flagged.length
+      ? ` ${flagged.join("、")} 應該沒被標記，確認一下要不要留。`
+      : (state.verifyDone ? " 應該都抓對了，不過還是自己檢查一次比較保險。" : ""))
     + " 辨識可能多抓或漏抓，存入前請自己檢查，多抓的請手動移除。";
 }
 
@@ -609,6 +612,7 @@ async function runExtraction() {
   const imgCount = state.selectedBlobs && state.selectedBlobs.length ? state.selectedBlobs.length : 1;
   const wordListMode = state.captureMode === "wordlist";
   state.suspiciousUids = [];
+  state.verifyDone = false;
   state.extractSummaryBase = "";
   const progress = startAiProgress("extractProgress", imgCount > 1 ? 20 : 12, [
     [0, "上傳圖片中"], [0.15, wordListMode ? "第一段：抓全部單字中" : "第一段：抓標記單字中"], [0.95, "快好了"],
@@ -813,6 +817,7 @@ ${jsonTail}`;
           if (ti >= 0 && !uids.includes(ti)) uids.push(ti);
         }
         state.suspiciousUids = uids;
+        state.verifyDone = true;
         refreshExtractSummary();
       }).catch(() => { /* 核對失敗默默跳過，保留原提醒 */ });
     }
@@ -935,6 +940,7 @@ async function saveBatchCards() {
     state.extractedItems = [];
     renderExtractedItems();
     state.suspiciousUids = [];
+    state.verifyDone = false;
     state.extractSummaryBase = "";
     $("extractSummary").textContent = "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
   } catch (err) {
@@ -1013,6 +1019,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     state.currentImageDataUrls = [];
     state.extractedItems = items;
     state.suspiciousUids = [];
+    state.verifyDone = false;
     state.extractSummaryBase = "";
     $("extractSummary").textContent = data.summary || "已生成，請確認大考分級後存入單字庫：";
     renderExtractedItems();
