@@ -652,6 +652,7 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 ${jsonTail}`;
     /* 每張照片切成上/中/下三個重疊區塊，平行辨識後合併去重 */
     const sectionJobs = [];
+    const verifyCrops = []; /* 放大切圖留給核對用，標記看得更清楚 */
     for (let i = 0; i < state.currentImageDataUrls.length; i++) {
       let sections;
       try {
@@ -669,6 +670,7 @@ ${jsonTail}`;
         ]));
       }
       sections.forEach((data, si) => {
+        if (data) verifyCrops.push(data);
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
         const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的${wordListMode ? "英文單字" : "標記"}。\n` : "";
         sectionJobs.push(() => callGeminiJson(apiKey, [
@@ -786,13 +788,21 @@ ${jsonTail}`;
     /* 核對（只限訂正辨識）：與第二段平行跑，逐個檢查是否真的有紅筆/螢光筆標記。
        只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
     if (!wordListMode) {
-      const verifyPrompt = `你是核對員。照片中只有被紅筆直接標記（底線、圈字、星號、紅筆手寫）或任何顏色螢光筆標注（畫線、圈起來、塗亮/塗底色）的單字才算有標記。鉛筆、黑筆、藍筆的底線/圈字/手寫不算；箭頭、打勾、圈選項字母、刪除線或只是穿過/碰到字的線條不算。
-下面是辨識出的單字清單（term 是顯示寫法，variants 是照片中可能的變形寫法）。請逐個對照照片檢查：該字在照片中是否真的有紅筆或螢光筆標記？只列出「明顯沒有標記、很可能多抓」的 term；不確定、標記淡、塗一半的都不要列（寧可不列，不要誤報）。
+      const verifyPrompt = `你是核對員，任務是找出「明顯多抓」的單字，寧可漏報也不要誤報。附圖是同一張照片切成的上/中/下放大區塊（有重疊），請在放大圖裡逐個找清單中的字。
+判定「有標記」的標準非常寬鬆，只要符合任一項就算有標記，絕對不要列入可疑：
+- 字上、字下或字旁有任何顏色的螢光筆塗亮/塗底色/畫線/圈起來（黃、粉、綠、藍、橘等），就算顏色很淡、只塗一半、只塗到字的一部分、被陰影蓋住，也算有標記。
+- 紅筆直接畫在字上的底線、圈字、星號或紅筆手寫，就算線很細、只畫到一半，也算有標記。
+- 同時有鉛筆/黑筆/藍筆痕跡，但也有螢光筆或紅筆，算有標記。
+範例：breathtaking 被綠色螢光筆塗亮（就算淡）→有標記，不可列；deal 只塗亮 deal 本身→有標記，不可列；rewarded 完全沒塗色、沒紅筆，只有旁邊選項被塗→沒標記，可列；through 只有紅筆箭頭穿過、字本身沒塗色沒底線→沒標記，可列；rankings 只有鉛筆底線→沒標記，可列。
+只有「字本身完全乾淨、沒有任何顏色、沒有紅筆痕跡」而且你非常確定時，才列入可疑。找不到該字、看不清楚、位置不確定、有任何一點顏色疑似標記——全部不要列。
+下面是辨識出的單字清單（term 是顯示寫法，variants 是照片中可能的變形寫法，如 assign 在照片中可能是 assigned，請用 variants 的寫法去圖裡找）。請逐個對照放大圖檢查。
 清單：${JSON.stringify(terms.map((t) => ({ term: t.term, variants: t.variants || [t.term] })))}
 請只回傳純 JSON：{"suspicious":["term1","term2"]}，沒有可疑的就回傳 {"suspicious":[]}。`;
       callGeminiJson(apiKey, [
         { text: verifyPrompt },
-        ...state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } })),
+        ...(verifyCrops.length
+          ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
+          : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
       ]).then((data) => {
         const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
         const uids = [];
