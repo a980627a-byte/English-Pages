@@ -286,10 +286,8 @@ function renderSwipeStage() {
           <p class="meaning-zh swipe-meaning">${escapeHtml(card.meaning_zh)}</p>
           ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
           ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
-          ${card.original_sentence ? `<div class="detail-block"><strong>原文例句：</strong>${escapeHtml(card.original_sentence)}
-            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('original_sentence')">朗讀</button></div>` : ""}
-          ${(card.example_sentence || card.context_sentence) ? `<div class="detail-block"><strong>補充例句：</strong>${escapeHtml(card.example_sentence || card.context_sentence)}
-            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('example_sentence')">朗讀</button></div>` : ""}
+          ${card.collocations ? `<div class="detail-block"><strong>常用搭配詞：</strong>${escapeHtml(card.collocations)}
+            <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardField('collocations')">朗讀</button></div>` : ""}
           <div class="hint">點卡片翻回正面，左右滑換張</div>
         </div>`}
     </div>
