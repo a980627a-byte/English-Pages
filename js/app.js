@@ -1597,30 +1597,26 @@ initApiKeyGuide();
 
 /* 第一次使用介紹：和更新提醒分開。
    全新使用者（沒卡片、沒 Key、沒看過介紹）先看介紹，關閉後才跳 API Key 教學；
-   舊使用者（有卡片或 Key）不跳介紹，只記為已看過。首頁「網站介紹」可隨時重看。 */
+   舊使用者（有卡片或 Key）不跳介紹，只記為已看過。介紹只跳這一次，首頁不放重看按鈕。 */
 function initFirstIntro() {
   const modal = $("firstIntro");
   if (!modal || modal.dataset.bound) return;
   modal.dataset.bound = "1";
   const okBtn = $("firstIntroOk");
-  let firstFlow = false;
-  const openIntro = (isFirst) => {
-    firstFlow = Boolean(isFirst);
-    if (okBtn) okBtn.textContent = firstFlow ? "開始設定 API Key" : "知道了";
+  const openIntro = () => {
+    if (okBtn) okBtn.textContent = "開始設定 API Key";
     modal.classList.remove("hidden");
     modal.querySelector(".first-intro-card")?.scrollTo(0, 0);
   };
   const closeIntro = () => {
     modal.classList.add("hidden");
     localStorage.setItem("gsat_first_intro_seen", "1");
-    if (firstFlow && !(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+    if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
       $("apiKeyGuide")?.classList.remove("hidden");
     }
-    firstFlow = false;
   };
   okBtn?.addEventListener("click", closeIntro);
   $("firstIntroClose")?.addEventListener("click", closeIntro);
-  $("siteIntroBtn")?.addEventListener("click", () => openIntro(false));
 
   if (localStorage.getItem("gsat_first_intro_seen")) return;
   let hasCards = false;
@@ -1633,7 +1629,7 @@ function initFirstIntro() {
     return;
   }
   $("apiKeyGuide")?.classList.add("hidden");
-  openIntro(true);
+  openIntro();
 }
 initFirstIntro();
 
@@ -1713,9 +1709,18 @@ const CHANGELOG = [
     items: [
       "第一次進來的人會先看到「網站介紹」，一次看懂拍照訂正、複習、測驗、字庫、API Key、Spotify 和備份怎麼用，看完才會跳 API Key 教學。",
       "介紹和更新提醒是分開的：更新提醒只講這次改了什麼，網站介紹講整個網站怎麼用。",
-      "想再看介紹，點首頁上方的「網站介紹」就可以重看。",
+      "網站介紹只會在第一次進來時跳一次，看完就不再跳。",
     ],
     note: "注意：已經在用的人不會跳第一次介紹。更新後請滑掉重開一次。",
+  },
+  {
+    version: 8,
+    date: "2026-12-20",
+    items: [
+      "首頁上方多出來的「網站介紹」按鈕拿掉了，上方版面回到以前的樣子。",
+      "第一次進來的人還是會先看到網站介紹，只跳一次，看完就不再跳；已經在用的人不會跳。",
+    ],
+    note: "注意：更新後請滑掉重開一次，才會看到按鈕消失。",
   },
 ];
 
