@@ -703,8 +703,8 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
-    /* 第一段抓字：先用 gemini-4-hydrogen 整張抓一次；失敗/額度用完，
-       該張自動切回 lite 三段切圖＋整張邏輯。兩張照片逐張判斷。 */
+    /* 第一段抓字：先用 gemini-4-hydrogen 整張抓一次；失敗/額度用完換
+       gemini-3.8-flash 整張抓一次；再失敗才切 lite 三段切圖＋整張。 */
     const verifyCrops = []; /* 放大切圖留給核對用，標記看得更清楚 */
     const photoGroups = [];
     for (let i = 0; i < state.currentImageDataUrls.length; i++) {
@@ -744,18 +744,26 @@ ${jsonTail}`;
     for (const group of photoGroups) {
       let usedStrong = false;
       if (group.wholeData) {
-        try {
-          progress.note("用 Gemini 4 Hydrogen 抓字中…");
-          const dataStrong = await callGeminiJson(apiKey, [
-            { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
-            { inline_data: { mime_type: group.mime, data: group.wholeData } },
-          ], "gemini-4-hydrogen");
-          if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error("Gemini 4 Hydrogen 回傳格式不正確");
-          sectionResults.push({ status: "fulfilled", value: dataStrong });
-          usedStrong = true;
-          extractModels.push("Gemini 4 Hydrogen");
-        } catch (e) {
-          progress.note("Gemini 4 Hydrogen 額度用完或失敗，改用 3.5 Flash Lite 抓字…");
+        const strongModels = [
+          ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
+          ["gemini-3.8-flash", "Gemini 3.8 Flash"],
+        ];
+        for (let mi = 0; mi < strongModels.length && !usedStrong; mi++) {
+          const [modelId, modelLabel] = strongModels[mi];
+          try {
+            progress.note(`用 ${modelLabel} 抓字中…`);
+            const dataStrong = await callGeminiJson(apiKey, [
+              { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
+              { inline_data: { mime_type: group.mime, data: group.wholeData } },
+            ], modelId);
+            if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error(`${modelLabel} 回傳格式不正確`);
+            sectionResults.push({ status: "fulfilled", value: dataStrong });
+            usedStrong = true;
+            extractModels.push(modelLabel);
+          } catch (e) {
+            const nextLabel = mi + 1 < strongModels.length ? strongModels[mi + 1][1] : "3.5 Flash Lite";
+            progress.note(`${modelLabel} 額度用完或失敗，改用 ${nextLabel} 抓字…`);
+          }
         }
       }
       if (!usedStrong) {
@@ -781,7 +789,7 @@ ${jsonTail}`;
       }
       progress.note("");
     }
-    const allStrong = extractModels.length > 0 && extractModels.every((m) => m === "Gemini 4 Hydrogen");
+    const allStrong = extractModels.length > 0 && extractModels.every((m) => m !== "3.5 Flash Lite");
     const extractModelLabel = [...new Set(extractModels)].join("＋");
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
@@ -1739,6 +1747,16 @@ const CHANGELOG = [
       "第一次進來的人還是會先自動看到使用介紹，看完才會跳 API Key 教學。",
     ],
     note: "注意：更新後請滑掉重開一次，才會看到新按鈕。",
+  },
+  {
+    version: 13,
+    date: "2026-12-21",
+    items: [
+      "拍照抓字改成三段備援：先用最準的 Gemini 4 Hydrogen，額度用完或失敗自動換次準的 Gemini 3.8 Flash，兩個都不行才換 3.5 Flash Lite。",
+      "Hydrogen 和 3.8 Flash 額度分開算，各每天 20 次，強模型一天最多可用 40 次；進度會顯示目前用哪個模型抓字。",
+      "抓完單字後，卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite。",
+    ],
+    note: "注意：辨識還是可能多抓或漏抓，存入前請自己檢查一次。更新後請滑掉重開一次。",
   },
 ];
 
