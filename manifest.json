@@ -1,9 +1,27 @@
 {
-  "name": "學測英文訂正筆記｜Smart GSAT Vocab",
-  "short_name": "學測訂正筆記",
-  "description": "拍照上傳學測英文訂正，自動萃取手寫筆記單字片語，隨時複習單字卡",
-  "start_url": "./",
-  "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#2563eb"
+    "background_color": "#f8fafc",
+    "description": "\u62cd\u7167\u4e0a\u50b3\u5b78\u6e2c\u82f1\u6587\u8a02\u6b63\uff0c\u81ea\u52d5\u8403\u53d6\u624b\u5beb\u7b46\u8a18\u55ae\u5b57\u7247\u8a9e\uff0c\u96a8\u6642\u8907\u7fd2\u55ae\u5b57\u5361",
+    "display": "standalone",
+    "icons": [
+        {
+            "sizes": "180x180",
+            "src": "./apple-touch-icon.png",
+            "type": "image/png"
+        },
+        {
+            "sizes": "192x192",
+            "src": "./icon-192.png",
+            "type": "image/png"
+        },
+        {
+            "purpose": "any",
+            "sizes": "512x512",
+            "src": "./icon-512.png",
+            "type": "image/png"
+        }
+    ],
+    "name": "\u5b78\u6e2c\u82f1\u6587\u8a02\u6b63\u672c",
+    "short_name": "\u5b78\u6e2c\u82f1\u6587\u8a02\u6b63\u672c",
+    "start_url": "./",
+    "theme_color": "#1d3557"
 }
