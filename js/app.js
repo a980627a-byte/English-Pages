@@ -1035,6 +1035,126 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
   }
 }
 
+/* ---------- 補齊舊卡：缺什麼補什麼，已有內容不覆蓋 ---------- */
+const hasCjk = (t) => /[一-鿿]/.test(String(t || ""));
+const exampleOf = (c) => String(c.example_sentence || c.context_sentence || "").trim();
+
+function backfillNeeds(card) {
+  const needs = [];
+  if (!String(card.pos || "").trim()) needs.push("pos");
+  if (!String(card.phonetic || "").trim()) needs.push("phonetic");
+  if (!String(card.meaning_zh || "").trim()) needs.push("meaning_zh");
+  const ex = exampleOf(card);
+  if (!ex) needs.push("example_sentence");
+  else if (!hasCjk(ex)) needs.push("example_translation");
+  if (!String(card.collocations || "").trim()) needs.push("collocations");
+  if (!String(card.cloze_sentence || "").trim()) needs.push("cloze_sentence");
+  const confMissing = VocabStore.parseConfusable(card.confusable_words).filter((e) => !e.example);
+  if (confMissing.length) needs.push("confusable_examples");
+  return needs;
+}
+
+function mergeBackfill(card, gen) {
+  const patch = {};
+  const needs = backfillNeeds(card);
+  for (const f of ["pos", "phonetic", "meaning_zh", "collocations", "cloze_sentence"]) {
+    if (needs.includes(f) && String(gen[f] || "").trim()) patch[f] = String(gen[f]).trim();
+  }
+  if (needs.includes("example_sentence") && String(gen.example_sentence || "").trim()) {
+    patch.example_sentence = String(gen.example_sentence).trim();
+  }
+  if (needs.includes("example_translation") && String(gen.example_translation || "").trim()) {
+    const tr = String(gen.example_translation).trim().replace(/^[（(]|[）)]$/g, "");
+    patch.example_sentence = `${exampleOf(card)}（${tr}）`;
+  }
+  if (needs.includes("confusable_examples") && Array.isArray(gen.confusable_examples)) {
+    const byTerm = new Map(gen.confusable_examples.map((e) => [String(e.term || "").trim().toLowerCase(), String(e.example || "").trim()]));
+    const entries = VocabStore.parseConfusable(card.confusable_words);
+    let changed = false;
+    const rebuilt = entries.map((e) => {
+      const head = `${e.term}${e.pos ? ` (${e.pos})` : ""}${e.meaning ? ` ${e.meaning}` : ""}`;
+      const ex = e.example || byTerm.get(e.term.toLowerCase()) || "";
+      if (!e.example && ex) changed = true;
+      return ex ? `${head}：${ex}` : head;
+    }).join(" vs. ");
+    if (changed) patch.confusable_words = rebuilt;
+  }
+  return patch;
+}
+
+let backfillRunning = false;
+async function runBackfill() {
+  if (backfillRunning) return;
+  const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
+  if (!apiKey) { showToast("請先在上方設定並儲存 Gemini API Key"); return; }
+  const targets = VocabStore.getCards().filter((c) => backfillNeeds(c).length);
+  const status = $("backfillStatus");
+  if (!targets.length) { if (status) status.textContent = "全部卡片都完整，不用補。"; showToast("全部卡片都完整，不用補"); return; }
+  const batches = [];
+  for (let i = 0; i < targets.length; i += 8) batches.push(targets.slice(i, i + 8));
+  if (!confirm(`有 ${targets.length} 張卡缺內容，將用你的 Gemini API Key 補齊（約 ${batches.length} 次請求）。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
+  backfillRunning = true;
+  const btn = $("backfillBtn");
+  if (btn) btn.disabled = true;
+  const progress = startAiProgress("backfillProgress", Math.max(15, batches.length * 12), [[0, "補齊舊卡中"]]);
+  let doneCards = 0, filledCards = 0, failedCards = 0;
+  const setStatus = () => { if (status) status.textContent = `補齊中 ${doneCards}/${targets.length} 張…`; };
+  setStatus();
+  try {
+    for (let b = 0; b < batches.length; b++) {
+      const batch = batches[b];
+      const input = batch.map((c) => ({
+        term: c.term,
+        meaning_zh: c.meaning_zh || "",
+        needs: backfillNeeds(c),
+        example_sentence: exampleOf(c),
+        confusable_missing_example: VocabStore.parseConfusable(c.confusable_words).filter((e) => !e.example).map((e) => e.term),
+      }));
+      const prompt = `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度補充例句，格式「英文例句（中文翻譯）」；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，格式「英文例句（中文翻譯）」。
+請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
+輸入：${JSON.stringify(input)}`;
+      let items = null, lastErr = null;
+      for (let attempt = 0; attempt < 2 && !items; attempt++) {
+        try {
+          const data = await callGeminiJson(apiKey, [{ text: prompt }]);
+          items = Array.isArray(data.items) ? data.items : [];
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) await sleepMs(isRateLimitErr(err) ? 20000 : 4000);
+        }
+      }
+      if (!items) {
+        failedCards += batch.length;
+        doneCards += batch.length;
+        setStatus();
+        continue;
+      }
+      const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
+      for (const card of batch) {
+        const gen = byTerm.get(String(card.term || "").trim().toLowerCase());
+        const patch = gen ? mergeBackfill(card, gen) : {};
+        const r = Object.keys(patch).length ? VocabStore.applyBackfill(card.id, patch) : { updated: false };
+        if (r.updated) filledCards++; else failedCards++;
+        doneCards++;
+      }
+      setStatus();
+      if (b < batches.length - 1) await sleepMs(4000);
+    }
+    progress.done();
+    if (status) status.textContent = `補齊完成：補了 ${filledCards} 張${failedCards ? `、失敗 ${failedCards} 張（可再按一次補齊舊卡重試）` : ""}。`;
+    showToast(`補齊完成：補了 ${filledCards} 張${failedCards ? `、失敗 ${failedCards} 張` : ""}`);
+    loadLibrary();
+  } catch (err) {
+    progress.fail();
+    if (status) status.textContent = "補齊失敗：" + err.message;
+    showToast("補齊失敗：" + err.message);
+  } finally {
+    backfillRunning = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ---------- LIBRARY TAB ---------- */
 async function loadLibrary() {
   const q = $("searchInput").value.trim();
@@ -1260,6 +1380,7 @@ function bindEvents() {
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
 
   $("manualWordAddBtn").addEventListener("click", () => generateCardFromWord());
+  if ($("backfillBtn")) $("backfillBtn").addEventListener("click", runBackfill);
   $("manualWordInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") generateCardFromWord();
   });

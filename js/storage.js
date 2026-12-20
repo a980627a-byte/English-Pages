@@ -507,5 +507,37 @@ window.VocabStore = (() => {
     );
   }
 
-  return { init, getCards, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, exportBackup, importBackup };
+
+  /* 補齊舊卡：只寫入原本是空的欄位，絕不覆蓋已有內容。
+     例外：example_sentence 可在原句後接翻譯（patch 必須以原句開頭）；
+     confusable_words 可補例句（patch 必須包含原本每個易混淆字）。 */
+  function applyBackfill(id, patch) {
+    const cards = getCards();
+    const card = cards.find((c) => Number(c.id) === Number(id));
+    if (!card || !patch) return { updated: false, fields: [] };
+    const fields = [];
+    for (const [key, value] of Object.entries(patch)) {
+      const v = typeof value === "string" ? value.trim() : value;
+      if (v === "" || v == null) continue;
+      const cur = String(card[key] || "").trim();
+      if (!cur) { card[key] = v; fields.push(key); continue; }
+      if (key === "example_sentence" && v.startsWith(cur) && v.length > cur.length) {
+        card[key] = v; fields.push(key); continue;
+      }
+      if (key === "confusable_words") {
+        const oldTerms = parseConfusable(cur).map((e) => e.term.toLowerCase());
+        const newTerms = parseConfusable(v).map((e) => e.term.toLowerCase());
+        if (oldTerms.length && oldTerms.every((t) => newTerms.includes(t)) && v.length > cur.length) {
+          card[key] = v; fields.push(key);
+        }
+      }
+    }
+    if (fields.length) {
+      card.updated_at = new Date().toISOString();
+      setCards(cards);
+    }
+    return { updated: fields.length > 0, fields };
+  }
+
+  return { init, getCards, applyBackfill, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, exportBackup, importBackup };
 })();

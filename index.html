@@ -150,6 +150,11 @@
             <button id="manualWordAddBtn" class="btn btn-primary" type="button">加入</button>
           </div>
             <div id="libraryGenProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+            <button id="backfillBtn" class="btn btn-outline" type="button">補齊舊卡</button>
+            <span id="backfillStatus" class="hint" style="margin:0;"></span>
+          </div>
+          <div id="backfillProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
           <input id="searchInput" type="search" placeholder="搜尋單字、中文意思、熟詞僻義、易混淆字或例句..." />
           <div class="library-filters">
             <div class="chip-group">
