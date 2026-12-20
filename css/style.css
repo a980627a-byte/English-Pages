@@ -841,6 +841,6 @@ select {
 .confusable-term { font-size: 1.45rem; font-weight: 700; font-family: Georgia, "Times New Roman", serif; max-width: 100%; white-space: nowrap; overflow: hidden; line-height: 1.2; }
 .confusable-pos { color: var(--ink-muted); font-size: 0.88rem; }
 .confusable-meaning { font-size: 1.1rem; font-weight: 700; color: var(--navy); margin: 6px 0; }
-.confusable-example { color: var(--ink); font-size: 1.02rem; line-height: 1.65; text-align: left; overflow-wrap: anywhere; width: 100%; }
+.confusable-example { color: var(--ink); font-size: 0.88rem; line-height: 1.45; text-align: left; overflow-wrap: anywhere; width: 100%; }
 .confusable-example p { margin: 0; }
-.confusable-example-zh { margin-top: 10px !important; color: var(--ink-muted); font-size: 0.95rem; }
+.confusable-example-zh { margin-top: 6px !important; color: var(--ink-muted); font-size: 0.82rem; }
