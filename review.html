@@ -30,6 +30,13 @@
       <div class="review-toolbar card">
         <strong style="font-size:0.92rem;">單字字卡複習</strong>
         <div class="filter-inline">
+          <select id="reviewSourceFilter" aria-label="依紀錄篩選複習">
+            <option value="all">全部</option>
+            <option value="no-swipe">沒刷過</option>
+            <option value="no-quiz">沒測驗過</option>
+            <option value="quiz-wrong">測驗錯過</option>
+            <option value="hard">高頻錯題</option>
+          </select>
           <select id="reviewTagFilter" aria-label="依標籤篩選複習">
             <option value="">全部來源</option>
           </select>

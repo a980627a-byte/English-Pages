@@ -118,9 +118,10 @@ async function loadTags() {
 }
 
 async function loadReviewCards() {
+  const source = $("reviewSourceFilter").value;
   const tag = $("reviewTagFilter").value;
   const famFilter = $("reviewFamiliarityFilter").value;
-  const data = VocabStore.queryCards({ source_tag: tag, familiarity: famFilter });
+  const data = VocabStore.queryCards({ source_tag: tag, familiarity: famFilter, filter_mode: source });
   let cards = [...(data.cards || [])];
 
   for (let i = cards.length - 1; i > 0; i--) {
@@ -490,6 +491,7 @@ function setupKeyboardShortcuts() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   VocabStore.init("guest");
+  $("reviewSourceFilter").addEventListener("change", loadReviewCards);
   $("reviewTagFilter").addEventListener("change", loadReviewCards);
   $("reviewFamiliarityFilter").addEventListener("change", loadReviewCards);
   $("reloadReviewBtn").addEventListener("click", loadReviewCards);
