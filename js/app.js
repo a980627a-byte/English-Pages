@@ -1454,31 +1454,37 @@ function bindEvents() {
 
 bindEvents();
 
+function initApiKeyGuide() {
+  const keyInput = $("staticApiKeyInput");
+  const guide = $("apiKeyGuide");
+  if (!guide || guide.dataset.bound) return;
+  guide.dataset.bound = "1";
+  $("apiKeyGuideClose")?.addEventListener("click", () => guide.classList.add("hidden"));
+  const guideInput = $("apiKeyGuideInput");
+  guideInput?.addEventListener("input", () => {
+    const v = (guideInput.value || "").trim();
+    if (v.length < 20) return;
+    localStorage.setItem("gsat_gemini_api_key", v);
+    if (keyInput) keyInput.value = v;
+    guide.classList.add("hidden");
+    showToast("API Key 已儲存，之後不會再跳這個頁面");
+  });
+  $("changeOwnKeyBtn")?.addEventListener("click", () => {
+    if (guideInput) guideInput.value = "";
+    guide.classList.remove("hidden");
+  });
+  if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+    guide.classList.remove("hidden");
+  }
+}
+initApiKeyGuide();
+
 document.addEventListener("DOMContentLoaded", () => {
   VocabStore.init("guest");
   updateStatsUI(VocabStore.getStats());
   const keyInput = $("staticApiKeyInput");
   if (keyInput) keyInput.value = localStorage.getItem("gsat_gemini_api_key") || "";
-  const guide = $("apiKeyGuide");
-  if (guide) {
-    $("apiKeyGuideClose")?.addEventListener("click", () => guide.classList.add("hidden"));
-    const guideInput = $("apiKeyGuideInput");
-    guideInput?.addEventListener("input", () => {
-      const v = (guideInput.value || "").trim();
-      if (v.length < 20) return;
-      localStorage.setItem("gsat_gemini_api_key", v);
-      if (keyInput) keyInput.value = v;
-      guide.classList.add("hidden");
-      showToast("API Key 已儲存，之後不會再跳這個頁面");
-    });
-    $("changeOwnKeyBtn")?.addEventListener("click", () => {
-      if (guideInput) guideInput.value = "";
-      guide.classList.remove("hidden");
-    });
-    if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
-      guide.classList.remove("hidden");
-    }
-  }
+  initApiKeyGuide();
   if ($("saveStaticApiKeyBtn")) {
     $("saveStaticApiKeyBtn").addEventListener("click", () => {
       localStorage.setItem("gsat_gemini_api_key", (keyInput?.value || "").trim());
