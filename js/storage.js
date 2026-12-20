@@ -524,8 +524,13 @@ window.VocabStore = (() => {
     const fields = [];
     for (const [key, value] of Object.entries(patch)) {
       const v = typeof value === "string" ? value.trim() : value;
-      if (v === "" || v == null) continue;
+      if ((v === "" || v == null) && !(patch._split_sentence && key === "context_sentence")) continue;
+      if (key === "_split_sentence") continue;
       const cur = String(card[key] || "").trim();
+      if (patch._split_sentence && ["original_sentence", "example_sentence", "context_sentence"].includes(key)) {
+        if (card[key] !== v) { card[key] = v; fields.push(key); }
+        continue;
+      }
       if (!cur) { card[key] = v; fields.push(key); continue; }
       if (key === "example_sentence" && v.startsWith(cur) && v.length > cur.length) {
         card[key] = v; fields.push(key); continue;

@@ -221,7 +221,7 @@ function renderReviewStage() {
           ${
             card.original_sentence
               ? `<div class="detail-block">
-                   <strong>原文例句：</strong>${escapeHtml(card.original_sentence)}
+                   <strong>原文：</strong>${escapeHtml(card.original_sentence)}
                    <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('original_sentence')">朗讀</button>
                  </div>`
               : ""
@@ -229,7 +229,7 @@ function renderReviewStage() {
           ${
             (card.example_sentence || card.context_sentence)
               ? `<div class="detail-block">
-                   <strong>補充例句：</strong>${escapeHtml(card.example_sentence || card.context_sentence)}
+                   <strong>例句：</strong>${escapeHtml(card.example_sentence || card.context_sentence)}
                    <button class="btn btn-sm btn-outline" style="margin-left:6px;" type="button" onclick="speakCardSentence('example_sentence')">朗讀</button>
                  </div>`
               : ""
@@ -284,8 +284,9 @@ function renderConfusableStage() {
   const all = VocabStore.getCards();
   const cleanExample = (text) => {
     const s = String(text || "");
-    const idx = s.lastIndexOf("補充例句：");
-    return (idx >= 0 ? s.slice(idx + "補充例句：".length) : s).trim();
+    const m = s.match(/(?:補充例句|例句)：/g);
+    if (m) { const last = m[m.length - 1]; return s.slice(s.lastIndexOf(last) + last.length).trim(); }
+    return s.trim();
   };
   const exampleHtml = (example, term) => {
     const s = String(example || "").replace(/_{2,}/g, term || "____").trim();

@@ -402,11 +402,11 @@ function extractItemHtml(item, idx) {
             <input type="text" value="${escapeHtml(item.handwritten_note || '')}" oninput="updateExtractField(${idx}, 'handwritten_note', this.value)" />
           </div>
           <div class="full">
-            <span class="field-label">原文例句</span>
+            <span class="field-label">原文</span>
             <input type="text" value="${escapeHtml(item.original_sentence || '')}" oninput="updateExtractField(${idx}, 'original_sentence', this.value)" />
           </div>
           <div class="full">
-            <span class="field-label">補充例句</span>
+            <span class="field-label">例句</span>
             <input type="text" value="${escapeHtml(item.example_sentence || item.context_sentence || '')}" oninput="updateExtractField(${idx}, 'example_sentence', this.value)" />
           </div>
           <div class="full">
@@ -857,7 +857,7 @@ ${jsonTail}`;
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
 1. 輸入的 variants 是同一個字在照片不同區塊抓到的寫法變形（如 assigned/assign），請依 context_original 原句中的實際用法判斷最合理的 term 寫法：動詞用原形、ed/ing 形容詞保留原樣、名詞用單數；沒有原句時用最接近原形的寫法。term 只能是 variants 其中之一或其正確原形。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
-2. 例句分兩個欄位且都附中文翻譯：original_sentence 放照片原文句（有 context_original 才填，格式「原句（翻譯）」，沒有就空字串）；example_sentence 放一句學測常考補充例句（格式「例句（翻譯）」）。不要加「原文：」「補充例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。
+2. 例句分兩個欄位且都附中文翻譯：original_sentence 放照片原文句（有 context_original 才填，格式「原句（翻譯）」，沒有就空字串）；example_sentence 放一句學測常考例句（格式「例句（翻譯）」）。不要加「原文：」「例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
 5. word_family、synonyms 依「英文 詞性 中文」；confusable_words 若有形近或易混淆字，依「英文 (詞性) 中文：補充例句（中文翻譯）」列出對比，用 vs. 分隔，每個易混淆字都要附一句補充例句（例如 adapt (v.) 適應：We must adapt to change.（我們必須適應改變。） vs. adopt (v.) 領養、採用：They decided to adopt a dog.（他們決定領養一隻狗。））；沒有易混淆字留空。collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
@@ -1076,7 +1076,10 @@ function backfillNeeds(card) {
   if (!String(card.phonetic || "").trim()) needs.push("phonetic");
   if (!String(card.meaning_zh || "").trim()) needs.push("meaning_zh");
   const ex = exampleOf(card);
-  if (!ex) needs.push("example_sentence");
+  const combined = String(card.context_sentence || "").trim()
+    || (/原文|補充例句|例句：/.test(ex) && !String(card.original_sentence || "").trim() ? ex : "");
+  if (combined && !String(card.original_sentence || "").trim()) needs.push("split_sentence");
+  else if (!ex) needs.push("example_sentence");
   else if (!hasCjk(ex)) needs.push("example_translation");
   if (!String(card.collocations || "").trim()) needs.push("collocations");
   if (!String(card.cloze_sentence || "").trim()) needs.push("cloze_sentence");
@@ -1093,6 +1096,12 @@ function mergeBackfill(card, gen) {
   }
   if (needs.includes("example_sentence") && String(gen.example_sentence || "").trim()) {
     patch.example_sentence = String(gen.example_sentence).trim();
+  }
+  if (needs.includes("split_sentence") && (String(gen.original_sentence || "").trim() || String(gen.example_sentence || "").trim())) {
+    patch._split_sentence = true;
+    if (String(gen.original_sentence || "").trim()) patch.original_sentence = String(gen.original_sentence).trim();
+    if (String(gen.example_sentence || "").trim()) patch.example_sentence = String(gen.example_sentence).trim();
+    patch.context_sentence = "";
   }
   if (needs.includes("example_translation") && String(gen.example_translation || "").trim()) {
     const tr = String(gen.example_translation).trim().replace(/^[（(]|[）)]$/g, "");
@@ -1147,11 +1156,12 @@ async function runBackfill() {
         meaning_zh: c.meaning_zh || "",
         needs: backfillNeeds(c),
         example_sentence: exampleOf(c),
+        combined_sentence: String(c.context_sentence || exampleOf(c) || ""),
         confusable_missing_example: VocabStore.parseConfusable(c.confusable_words).filter((e) => !e.example).map((e) => e.term),
       }));
       const prompt = `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度補充例句，格式「英文例句（中文翻譯）」；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，格式「英文例句（中文翻譯）」。
-請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，格式「英文例句（中文翻譯）」。
+請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
       let items = null, lastErr = null;
       for (let attempt = 0; attempt < 2 && !items; attempt++) {
@@ -1251,8 +1261,8 @@ function renderLibrary(cards) {
         ${c.confusable_words ? `<div style="font-size:0.84rem;color:var(--red);">易混淆：${escapeHtml(c.confusable_words)}</div>` : ""}
         ${c.collocations ? `<div style="font-size:0.84rem;">搭配詞：${escapeHtml(c.collocations)}</div>` : ""}
         ${c.handwritten_note ? `<div style="font-size:0.84rem;color:var(--ink-muted);">筆記：${escapeHtml(c.handwritten_note)}</div>` : ""}
-        ${c.original_sentence ? `<div style="font-size:0.84rem;">原文例句：${escapeHtml(c.original_sentence)}</div>` : ""}
-        ${(c.example_sentence || c.context_sentence) ? `<div style="font-size:0.84rem;">補充例句：${escapeHtml(c.example_sentence || c.context_sentence)}</div>` : ""}
+        ${c.original_sentence ? `<div style="font-size:0.84rem;">原文：${escapeHtml(c.original_sentence)}</div>` : ""}
+        ${(c.example_sentence || c.context_sentence) ? `<div style="font-size:0.84rem;">例句：${escapeHtml(c.example_sentence || c.context_sentence)}</div>` : ""}
         <div class="vocab-card-actions">
           <button class="btn btn-sm btn-outline" type="button" onclick="speakCardFromLibrary(${c.id})">發音</button>
           ${c.notes && c.notes.length ? `<button class="btn btn-sm btn-outline" type="button" onclick="openLibraryNoteModal(${c.id})">原圖</button>` : ""}
