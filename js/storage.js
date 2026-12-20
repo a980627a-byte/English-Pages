@@ -366,6 +366,7 @@ window.VocabStore = (() => {
       cards: getCards(),
       api_key: (localStorage.getItem("gsat_gemini_api_key") || "").trim(),
       spotify_client_id: (localStorage.getItem("spotify_client_id") || "").trim(),
+      seen_update_version: Number(localStorage.getItem("gsat_seen_update_version")) || null,
       activity,
       today,
       notes: notes.map((n) => ({
@@ -475,6 +476,11 @@ window.VocabStore = (() => {
     if (backupApiKey) localStorage.setItem("gsat_gemini_api_key", backupApiKey);
     const backupSpotifyId = typeof data.spotify_client_id === "string" ? data.spotify_client_id.trim() : "";
     if (backupSpotifyId) localStorage.setItem("spotify_client_id", backupSpotifyId);
+    /* 看過的更新版本一併帶入，只進不退，避免匯入舊備份又跳舊提醒 */
+    const backupSeenVersion = Number(data.seen_update_version) || 0;
+    if (backupSeenVersion > (Number(localStorage.getItem("gsat_seen_update_version")) || 0)) {
+      localStorage.setItem("gsat_seen_update_version", String(backupSeenVersion));
+    }
 
     return { added, updated, notes: notesToPut.length, api_key_restored: Boolean(backupApiKey), spotify_id_restored: Boolean(backupSpotifyId), stats: getStats() };
   }
