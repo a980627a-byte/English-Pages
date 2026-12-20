@@ -54,27 +54,44 @@ window.VocabStore = (() => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
+  function cleanWrongCards(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    for (const [id, count] of Object.entries(raw)) {
+      const n = Number(count || 0);
+      if (Number(id) && n > 0) out[String(Number(id))] = n;
+    }
+    return out;
+  }
+
   function getActivityToday() {
     try {
       const raw = localStorage.getItem(activityKey);
       const data = raw ? JSON.parse(raw) : {};
-      if (data.date !== localDateKey()) return { swipe: 0, familiarity: 0, quiz: 0, quiz_correct: 0, quiz_wrong: 0, total: 0 };
+      if (data.date !== localDateKey()) return { swipe: 0, familiarity: 0, quiz: 0, quiz_correct: 0, quiz_wrong: 0, quiz_wrong_cards: {}, total: 0 };
       const swipe = Number(data.swipe || 0);
       const familiarity = Number(data.familiarity || 0);
       const quiz = Number(data.quiz || 0);
-      return { swipe, familiarity, quiz, quiz_correct: Number(data.quiz_correct || 0), quiz_wrong: Number(data.quiz_wrong || 0), total: swipe + familiarity + quiz };
+      return { swipe, familiarity, quiz, quiz_correct: Number(data.quiz_correct || 0), quiz_wrong: Number(data.quiz_wrong || 0), quiz_wrong_cards: cleanWrongCards(data.quiz_wrong_cards), total: swipe + familiarity + quiz };
     } catch {
-      return { swipe: 0, familiarity: 0, quiz: 0, quiz_correct: 0, quiz_wrong: 0, total: 0 };
+      return { swipe: 0, familiarity: 0, quiz: 0, quiz_correct: 0, quiz_wrong: 0, quiz_wrong_cards: {}, total: 0 };
     }
   }
 
-  function incActivityToday(type, correct) {
+  function incActivityToday(type, correct, cardId) {
     const today = getActivityToday();
     today[type] = Number(today[type] || 0) + 1;
-    if (type === "quiz") today[correct ? "quiz_correct" : "quiz_wrong"] = Number(today[correct ? "quiz_correct" : "quiz_wrong"] || 0) + 1;
+    if (type === "quiz") {
+      today[correct ? "quiz_correct" : "quiz_wrong"] = Number(today[correct ? "quiz_correct" : "quiz_wrong"] || 0) + 1;
+      if (!correct && Number(cardId)) {
+        const key = String(Number(cardId));
+        today.quiz_wrong_cards[key] = Number(today.quiz_wrong_cards[key] || 0) + 1;
+      }
+    }
     localStorage.setItem(activityKey, JSON.stringify({
       date: localDateKey(), swipe: today.swipe, familiarity: today.familiarity, quiz: today.quiz,
       quiz_correct: today.quiz_correct || 0, quiz_wrong: today.quiz_wrong || 0,
+      quiz_wrong_cards: today.quiz_wrong_cards || {},
     }));
   }
 
@@ -87,6 +104,22 @@ window.VocabStore = (() => {
       today_total: today.quiz, today_correct: today.quiz_correct || 0, today_wrong: today.quiz_wrong || 0,
       total: correct + wrong, correct, wrong,
     };
+  }
+
+  /* 錯題清單：today 只列今天答錯過的卡，all 列累積答錯過的卡 */
+  function getQuizWrongCards(scope = "today") {
+    const cards = getCards().filter((c) => String(c.term || "").trim() && String(c.meaning_zh || "").trim());
+    const byId = new Map(cards.map((c) => [Number(c.id), c]));
+    let rows;
+    if (scope === "all") {
+      rows = cards.filter((c) => Number(c.quiz_wrong || 0) > 0)
+        .map((card) => ({ card, wrong_count: Number(card.quiz_wrong || 0) }));
+    } else {
+      rows = Object.entries(getActivityToday().quiz_wrong_cards || {})
+        .map(([id, count]) => ({ card: byId.get(Number(id)), wrong_count: Number(count || 0) }))
+        .filter((r) => r.card && r.wrong_count > 0);
+    }
+    return rows.sort((a, b) => b.wrong_count - a.wrong_count || String(a.card.term).localeCompare(String(b.card.term)));
   }
 
   function isPhraseCard(card) {
@@ -144,6 +177,21 @@ window.VocabStore = (() => {
     if (rated.length) keep.last_rating = rated[rated.length - 1].last_rating;
     keep.normalized_term = String(keep.term || "").trim().toLowerCase().replace(/\s+/g, " ");
     keep.updated_at = new Date().toISOString();
+    try {
+      const activity = getActivityToday();
+      const wrongCards = { ...(activity.quiz_wrong_cards || {}) };
+      let moved = 0;
+      for (const c of group) {
+        if (c === keep) continue;
+        moved += Number(wrongCards[String(Number(c.id))] || 0);
+        delete wrongCards[String(Number(c.id))];
+      }
+      if (moved) wrongCards[String(Number(keep.id))] = Number(wrongCards[String(Number(keep.id))] || 0) + moved;
+      localStorage.setItem(activityKey, JSON.stringify({
+        date: localDateKey(), swipe: activity.swipe, familiarity: activity.familiarity, quiz: activity.quiz,
+        quiz_correct: activity.quiz_correct || 0, quiz_wrong: activity.quiz_wrong || 0, quiz_wrong_cards: wrongCards,
+      }));
+    } catch { /* 今日錯題對照失敗不影響合併本身 */ }
     setCards(cards.filter((c) => c === keep || !wanted.has(Number(c.id))));
     return { merged: group.length, kept_id: keep.id, stats: getStats() };
   }
@@ -166,7 +214,7 @@ window.VocabStore = (() => {
     else card.quiz_wrong = Number(card.quiz_wrong || 0) + 1;
     card.last_quiz_at = new Date().toISOString();
     setCards(cards);
-    incActivityToday("quiz", correct);
+    incActivityToday("quiz", correct, id);
   }
 
   function getStats() {
@@ -539,6 +587,10 @@ window.VocabStore = (() => {
         quiz: Math.max(cur.quiz, Number(data.activity.quiz || 0)),
         quiz_correct: Math.max(cur.quiz_correct || 0, Number(data.activity.quiz_correct || 0)),
         quiz_wrong: Math.max(cur.quiz_wrong || 0, Number(data.activity.quiz_wrong || 0)),
+        quiz_wrong_cards: Object.fromEntries(
+          Array.from(new Set([...Object.keys(cur.quiz_wrong_cards || {}), ...Object.keys(cleanWrongCards(data.activity.quiz_wrong_cards))]))
+            .map((id) => [id, Math.max(Number((cur.quiz_wrong_cards || {})[id] || 0), Number(cleanWrongCards(data.activity.quiz_wrong_cards)[id] || 0))])
+        ),
       }));
     }
     if (data.today && data.today.date === new Date().toISOString().slice(0, 10)) {
@@ -634,5 +686,5 @@ window.VocabStore = (() => {
     return { updated: fields.length > 0, fields };
   }
 
-  return { init, getCards, applyBackfill, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, getQuizStats, isPhraseCard, duplicateKey, duplicateGroups, mergeDuplicateCards, exportBackup, importBackup };
+  return { init, getCards, applyBackfill, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, getQuizStats, getQuizWrongCards, isPhraseCard, duplicateKey, duplicateGroups, mergeDuplicateCards, exportBackup, importBackup };
 })();

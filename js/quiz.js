@@ -67,6 +67,7 @@ const quiz = {
   score: 0,
   picked: null,
   wrong: [],
+  wrongScope: "today",
   current: null,
 };
 
@@ -91,6 +92,30 @@ function renderQuizStats() {
   const el = $("quizStats"); if (!el) return;
   const st = VocabStore.getQuizStats();
   el.innerHTML = `<strong>今天已測 ${st.today_total} 題</strong>（對 ${st.today_correct}・錯 ${st.today_wrong}）　累積 ${st.total} 題（對 ${st.correct}・錯 ${st.wrong}）`;
+  renderQuizWrongPanel();
+}
+function renderQuizWrongPanel() {
+  const el = $("quizWrongPanel"); if (!el) return;
+  const todayRows = VocabStore.getQuizWrongCards("today");
+  const allRows = VocabStore.getQuizWrongCards("all");
+  const rows = quiz.wrongScope === "all" ? allRows : todayRows;
+  const label = quiz.wrongScope === "all" ? "累積錯題" : "今日錯題";
+  el.innerHTML = `
+    <div class="quiz-wrong-head"><strong>錯題清單</strong><span>${label} ${rows.length} 個字</span></div>
+    <div class="quiz-seg" role="group" aria-label="錯題範圍">
+      <button type="button" data-wrong-scope="today" class="${quiz.wrongScope === "today" ? "active" : ""}">今日錯題（${todayRows.length}）</button>
+      <button type="button" data-wrong-scope="all" class="${quiz.wrongScope === "all" ? "active" : ""}">累積錯題（${allRows.length}）</button>
+    </div>
+    ${rows.length ? `<div class="quiz-wrong-list quiz-wrong-scroll">${rows.map(({ card, wrong_count }) =>
+      `<div class="quiz-wrong-item"><strong>${escapeHtml(card.term)}</strong>${posHtml(card)}<span>${escapeHtml(card.meaning_zh)}</span><span class="quiz-wrong-count">錯 ${wrong_count} 次</span></div>`).join("")}</div>
+      <button type="button" class="btn btn-outline" id="quizRetestWrongListBtn">重測${label}</button>`
+    : `<p class="hint">${quiz.wrongScope === "all" ? "還沒有累積錯題。" : "今天還沒有記錄到錯題。"}</p>`}`;
+  el.querySelectorAll("[data-wrong-scope]").forEach((btn) => btn.addEventListener("click", () => {
+    quiz.wrongScope = btn.dataset.wrongScope;
+    renderQuizWrongPanel();
+  }));
+  const retest = $("quizRetestWrongListBtn");
+  if (retest) retest.addEventListener("click", () => startQuiz(rows.map((r) => r.card), { allCards: true }));
 }
 function saveQuizProgress() {
   if (!quiz.order.length || quiz.index >= quiz.order.length) { localStorage.removeItem(QUIZ_PROGRESS_KEY); return; }
@@ -166,12 +191,13 @@ function makeQuestion() {
   quiz.current = { card, dir, options: shuffle([card, ...distractors]) };
 }
 
-function startQuiz(cards) {
+function startQuiz(cards, options = {}) {
   quiz.pool = usableCards();
   const scoped = sourceCards(quiz.pool);
   if (quiz.mode === "confusable") {
     const confPool = scoped.filter((c) => VocabStore.confusableOthers(c).length);
-    if (!confPool.length) {
+    const requestedConf = cards && cards.length ? cards.filter((c) => VocabStore.confusableOthers(c).length) : [];
+    if (!confPool.length && !requestedConf.length) {
       $("quizStage").innerHTML = `
       <div class="card panel quiz-empty">
         <p>這個範圍目前沒有有易混淆字的卡片，先拍照加字或換其他模式／範圍。</p>
@@ -179,10 +205,10 @@ function startQuiz(cards) {
       </div>`;
       return;
     }
-    const source = cards && cards.length ? cards.filter((c) => VocabStore.confusableOthers(c).length) : confPool;
+    const source = requestedConf.length ? requestedConf : confPool;
     const shuffled = shuffle(source.length ? source : confPool);
     quiz.order =
-      quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+      !options.allCards && quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
     quiz.index = 0;
     quiz.score = 0;
     quiz.picked = null;
@@ -193,7 +219,7 @@ function startQuiz(cards) {
     renderQuiz();
     return;
   }
-  if (quiz.pool.length < 4 || !scoped.length) {
+  if (quiz.pool.length < 4 || (!scoped.length && !(cards && cards.length))) {
     $("quizStage").innerHTML = `
       <div class="card panel quiz-empty">
         <p>${!scoped.length ? "這個範圍目前沒有卡片，換「全部」或先加字。" : `字庫至少要有 4 個字才能出題，目前只有 ${quiz.pool.length} 個。`}</p>
@@ -204,7 +230,7 @@ function startQuiz(cards) {
   const source = cards && cards.length ? cards : scoped;
   const shuffled = shuffle(source);
   quiz.order =
-    quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+    !options.allCards && quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
   quiz.index = 0;
   quiz.score = 0;
   quiz.picked = null;

@@ -929,3 +929,9 @@ select {
 .quiz-setup .quiz-seg:last-child { margin-bottom: 0; }
 .stamp-duplicate { background: #fde8e8; color: #b91c1c; border: 1px solid #f5b5b5; }
 :root[data-theme="dark"] .stamp-duplicate { background: #4a1f1f; color: #fca5a5; border-color: #7f2d2d; }
+
+.quiz-wrong-panel { padding: 12px 14px; margin-bottom: 12px; }
+.quiz-wrong-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.quiz-wrong-head span { color: var(--ink-muted); font-size: 0.9rem; }
+.quiz-wrong-scroll { max-height: 260px; overflow-y: auto; }
+.quiz-wrong-item .quiz-wrong-count { margin-left: auto; color: var(--red); font-size: 0.85rem; white-space: nowrap; }
