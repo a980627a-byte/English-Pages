@@ -101,6 +101,7 @@ window.VocabStore = (() => {
     const cards = getCards();
     const tagsSet = new Set();
     let hardCount = 0;
+    let studiedCount = 0;
     let masteredCount = 0;
     const activityTotals = { swipe: 0, familiarity: 0, quiz: 0 };
     for (const c of cards) {
@@ -109,6 +110,7 @@ window.VocabStore = (() => {
       activityTotals.swipe += Number(c.swipe_count || 0);
       activityTotals.familiarity += Number(c.familiarity_count || 0);
       activityTotals.quiz += Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0);
+      if (Number(c.swipe_count || 0) > 0 || Number(c.familiarity_count || 0) > 0 || Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0) > 0) studiedCount += 1;
       if (c.source_tags) {
         c.source_tags.split(",").forEach((t) => {
           const clean = t.trim();
@@ -121,6 +123,7 @@ window.VocabStore = (() => {
       due_count: cards.length,
       mastered_count: masteredCount,
       hard_cards_count: hardCount,
+      studied_cards_count: studiedCount,
       reviewed_today: getActivityToday().total,
       activity_today: getActivityToday(),
       activity_totals: activityTotals,

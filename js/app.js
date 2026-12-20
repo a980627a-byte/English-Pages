@@ -223,7 +223,7 @@ function updateStatsUI(stats) {
   if (!stats) return;
   $("statDue").textContent = stats.due_count ?? 0;
   $("statTotal").textContent = stats.total_cards ?? 0;
-  $("statHard").textContent = stats.hard_cards_count ?? 0;
+  $("statHard").textContent = stats.studied_cards_count ?? 0;
   $("statToday").textContent = stats.activity_today?.total ?? stats.reviewed_today ?? 0;
   const at = stats.activity_today || { swipe: 0, familiarity: 0, quiz: 0 };
   if ($("statTodayDetail")) $("statTodayDetail").textContent = `刷 ${at.swipe}・熟悉 ${at.familiarity}・測驗 ${at.quiz}`;
