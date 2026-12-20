@@ -291,7 +291,7 @@ function renderConfusableStage() {
         </div>
         <div class="confusable-face confusable-back">
           ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}${pos ? ` <span class="confusable-pos">${escapeHtml(pos)}</span>` : ""}</div>` : (pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : "")}
-          ${example ? `<div class="confusable-example">${escapeHtml(example)}</div>` : ""}
+          ${example ? `<div class="confusable-example"><strong>例句：</strong>${escapeHtml(example)}</div>` : ""}
         </div>
       </div>
     </div>`;
