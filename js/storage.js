@@ -243,6 +243,8 @@ window.VocabStore = (() => {
       cards = cards.filter((c) => !Number(c.quiz_correct || 0) && !Number(c.quiz_wrong || 0));
     } else if (filter_mode === "quiz-wrong") {
       cards = cards.filter((c) => Number(c.quiz_wrong || 0) > 0);
+    } else if (filter_mode === "confusable") {
+      cards = cards.filter((c) => String(c.confusable_words || "").trim());
     }
     if (familiarity === "unmarked") {
       cards = cards.filter((c) => !c.last_rating);
@@ -468,5 +470,34 @@ window.VocabStore = (() => {
     return { added, updated, notes: notesToPut.length, stats: getStats() };
   }
 
-  return { init, getCards, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, exportBackup, importBackup };
+
+  /* 易混淆欄位格式：「adapt (v.) 適應 vs. adopt (v.) 領養、採用」，
+     也可能只有「英文 詞性 中文」或用；分隔。解析失敗回傳空陣列，畫面照舊顯示原文。 */
+  function parseConfusable(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return [];
+    return raw
+      .split(/\s+vs\.?\s+/i)
+      .flatMap((seg) => seg.split(/[；;]/))
+      .map((seg) => seg.trim())
+      .filter(Boolean)
+      .map((seg) => {
+        const m = seg.match(/^([A-Za-z][A-Za-z'’\-\. ]*?)(?:\s*\(([^)]*)\))?(?:\s+([\u4e00-\u9fff].*))?$/);
+        if (!m) return null;
+        const term = m[1].trim().replace(/\s+/g, " ");
+        if (!term) return null;
+        return { term, pos: (m[2] || "").trim(), meaning: (m[3] || "").trim() };
+      })
+      .filter(Boolean);
+  }
+
+  /* 卡片的易混淆對象（排除自己那一項） */
+  function confusableOthers(card) {
+    const self = String(card?.term || "").trim().toLowerCase();
+    return parseConfusable(card?.confusable_words).filter(
+      (e) => e.term.toLowerCase() !== self
+    );
+  }
+
+  return { init, getCards, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, exportBackup, importBackup };
 })();

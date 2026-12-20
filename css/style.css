@@ -829,3 +829,13 @@ select {
 .ai-progress-bar { height: 8px; background: var(--navy-soft); border-radius: 99px; overflow: hidden; }
 .ai-progress-bar i { display: block; height: 100%; width: 0; background: var(--navy); border-radius: 99px; transition: width 0.2s linear; }
 .ai-progress-label { margin-top: 6px; font-size: 0.85rem; color: var(--ink-muted); }
+
+/* Confusable comparison */
+.confusable-link { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 0; font-size: 0.84rem; color: var(--red); cursor: pointer; font-family: inherit; }
+.confusable-grid { display: flex; gap: 12px; flex-wrap: wrap; }
+.confusable-col { flex: 1 1 140px; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--surface-tint); }
+.confusable-term { font-size: 1.4rem; font-weight: 700; font-family: Georgia, "Times New Roman", serif; }
+.confusable-pos { color: var(--ink-muted); font-size: 0.88rem; }
+.confusable-meaning { font-size: 1.1rem; font-weight: 700; color: var(--navy); margin: 6px 0; }
+.confusable-example { color: var(--ink-muted); font-size: 0.88rem; }
+.confusable-diff { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 0.92rem; }

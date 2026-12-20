@@ -1088,7 +1088,7 @@ function renderLibrary(cards) {
         ${c.secondary_meaning ? `<div style="font-size:0.84rem;color:var(--amber);">熟詞僻義：${escapeHtml(c.secondary_meaning)}</div>` : ""}
         ${c.polysemy ? `<div style="font-size:0.84rem;">一字多義：${escapeHtml(c.polysemy)}</div>` : ""}
         ${c.word_family ? `<div style="font-size:0.84rem;">詞性家族：${escapeHtml(c.word_family)}</div>` : ""}
-        ${c.confusable_words ? `<div style="font-size:0.84rem;color:var(--red);">易混淆：${escapeHtml(c.confusable_words)}</div>` : ""}
+        ${c.confusable_words ? `<button type="button" class="confusable-link" onclick="openConfusableCompare(${c.id})">易混淆：${escapeHtml(c.confusable_words)}（點看對照）</button>` : ""}
         ${c.collocations ? `<div style="font-size:0.84rem;">搭配詞：${escapeHtml(c.collocations)}</div>` : ""}
         ${c.handwritten_note ? `<div style="font-size:0.84rem;color:var(--ink-muted);">筆記：${escapeHtml(c.handwritten_note)}</div>` : ""}
         ${c.original_sentence ? `<div style="font-size:0.84rem;">原文例句：${escapeHtml(c.original_sentence)}</div>` : ""}
@@ -1102,6 +1102,40 @@ function renderLibrary(cards) {
     )
     .join("");
 }
+
+/* 易混淆對照：左欄本卡，右欄易混淆字（字庫有就帶它的意思/例句） */
+window.openConfusableCompare = (id) => {
+  const card = state.libraryCardsMap.get(id) || VocabStore.getCards().find((c) => Number(c.id) === Number(id));
+  if (!card) return;
+  const others = VocabStore.confusableOthers(card);
+  const all = VocabStore.getCards();
+  const colHtml = (term, pos, meaning, example) => `
+    <div class="confusable-col">
+      <div class="confusable-term">${escapeHtml(term)}</div>
+      ${pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : ""}
+      ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}</div>` : ""}
+      ${example ? `<div class="confusable-example">${escapeHtml(example)}</div>` : ""}
+    </div>`;
+  const rightCols = others.length
+    ? others.map((e) => {
+        const found = all.find((c) => String(c.term || "").trim().toLowerCase() === e.term.toLowerCase());
+        return colHtml(
+          e.term,
+          e.pos || (found ? found.pos : ""),
+          (found && found.meaning_zh) || e.meaning,
+          found ? found.example_sentence || found.original_sentence || found.context_sentence || "" : ""
+        );
+      }).join("")
+    : colHtml("—", "", "", "");
+  $("modalTitle").textContent = `易混淆對照：${card.term}`;
+  $("modalBody").innerHTML = `
+    <div class="confusable-grid">
+      ${colHtml(card.term, card.pos, card.meaning_zh, card.example_sentence || card.original_sentence || card.context_sentence || "")}
+      ${rightCols}
+    </div>
+    <div class="confusable-diff">${escapeHtml(card.confusable_words)}</div>`;
+  $("imageModal").classList.remove("hidden");
+};
 
 window.speakCardFromLibrary = (id) => {
   const c = state.libraryCardsMap.get(id);

@@ -83,6 +83,13 @@ function usableCards() {
 
 function makeQuestion() {
   const card = quiz.order[quiz.index];
+  if (quiz.mode === "confusable") {
+    const others = VocabStore.confusableOthers(card);
+    const other = others[Math.floor(Math.random() * others.length)];
+    const fake = { id: `confusable-${other.term}`, term: other.term, pos: other.pos, meaning_zh: other.meaning };
+    quiz.current = { card, dir: "confusable", options: shuffle([card, fake]) };
+    return;
+  }
   const dir =
     quiz.mode === "mix" ? (quiz.index % 2 ? "zh2en" : "en2zh") : quiz.mode;
   const others = quiz.pool.filter(
@@ -102,6 +109,29 @@ function makeQuestion() {
 
 function startQuiz(cards) {
   quiz.pool = usableCards();
+  if (quiz.mode === "confusable") {
+    const confPool = quiz.pool.filter((c) => VocabStore.confusableOthers(c).length);
+    if (!confPool.length) {
+      $("quizStage").innerHTML = `
+      <div class="card panel quiz-empty">
+        <p>目前沒有有易混淆字的卡片，先拍照加字或換其他模式。</p>
+        <a class="btn btn-primary" href="./index.html">去拍照加字</a>
+      </div>`;
+      return;
+    }
+    const source = cards && cards.length ? cards.filter((c) => VocabStore.confusableOthers(c).length) : confPool;
+    const shuffled = shuffle(source.length ? source : confPool);
+    quiz.order =
+      quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+    quiz.index = 0;
+    quiz.score = 0;
+    quiz.picked = null;
+    quiz.wrong = [];
+    quiz.autoPlayedIndex = -1;
+    makeQuestion();
+    renderQuiz();
+    return;
+  }
   if (quiz.pool.length < 4) {
     $("quizStage").innerHTML = `
       <div class="card panel quiz-empty">
@@ -165,7 +195,7 @@ function renderQuiz() {
         <span>得分 ${quiz.score}</span>
       </div>
       <div class="quiz-bar"><i style="width:${(quiz.index / quiz.order.length) * 100}%"></i></div>
-      <div class="quiz-mode-label">${dir === "en2zh" ? "這個字是什麼意思？" : "哪個英文是這個意思？"}</div>
+      <div class="quiz-mode-label">${dir === "en2zh" ? "這個字是什麼意思？" : dir === "confusable" ? "易混淆二選一：哪個英文是這個意思？" : "哪個英文是這個意思？"}</div>
       <div class="quiz-question">
         <span>${escapeHtml(questionText)}</span>${posHtml(card)}
         ${dir === "en2zh" ? `<button type="button" class="quiz-speak" aria-label="朗讀" onclick="speakQuizWord('${escapeHtml(card.term).replaceAll("'", "\\'")}')">🔊</button>` : ""}
