@@ -204,6 +204,16 @@
   </div>
 
   <div id="imageModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modalTitle">訂正筆記原圖</h3>
+        <button id="closeModalBtn" class="btn btn-sm btn-outline" type="button">關閉</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
     <div id="apiKeyGuide" class="apikey-guide hidden" role="dialog" aria-modal="true" aria-labelledby="apiKeyGuideTitle">
       <div class="apikey-guide-card">
         <button id="apiKeyGuideClose" class="apikey-guide-close" type="button" aria-label="先逛逛">×</button>
@@ -221,15 +231,6 @@
       </div>
     </div>
 
-    <div class="modal-backdrop" id="modalBackdrop"></div>
-    <div class="modal-content">
-      <div class="modal-header">
-        <h3 id="modalTitle">訂正筆記原圖</h3>
-        <button id="closeModalBtn" class="btn btn-sm btn-outline" type="button">關閉</button>
-      </div>
-      <div id="modalBody" class="modal-body"></div>
-    </div>
-  </div>
 
   <div id="toast" class="toast hidden no-print"></div>
 
