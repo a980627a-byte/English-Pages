@@ -67,6 +67,8 @@ body {
   flex: none;
 }
 
+.topbar-actions { display: flex; gap: 8px; }
+.review-brand h1 { font-size: 1.55rem; }
 .header-actions {
   display: flex;
   flex-direction: column;
@@ -228,6 +230,7 @@ body {
 }
 
 .btn {
+  text-decoration: none;
   border: 1px solid transparent;
   border-radius: 8px;
   padding: 9px 14px;
