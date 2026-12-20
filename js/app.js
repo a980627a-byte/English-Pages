@@ -703,7 +703,7 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
-    /* 第一段抓字：先用 gemini-3.8-flash 整張抓一次；失敗/額度用完，
+    /* 第一段抓字：先用 gemini-4-hydrogen 整張抓一次；失敗/額度用完，
        該張自動切回 lite 三段切圖＋整張邏輯。兩張照片逐張判斷。 */
     const verifyCrops = []; /* 放大切圖留給核對用，標記看得更清楚 */
     const photoGroups = [];
@@ -742,23 +742,23 @@ ${jsonTail}`;
     const extractModels = [];
     let sectionResults = [];
     for (const group of photoGroups) {
-      let used38 = false;
+      let usedStrong = false;
       if (group.wholeData) {
         try {
-          progress.note("用 3.8 Flash 抓字中…");
-          const data38 = await callGeminiJson(apiKey, [
+          progress.note("用 Gemini 4 Hydrogen 抓字中…");
+          const dataStrong = await callGeminiJson(apiKey, [
             { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
             { inline_data: { mime_type: group.mime, data: group.wholeData } },
-          ], "gemini-3.8-flash");
-          if (!data38 || !Array.isArray(data38.items)) throw new Error("3.8 回傳格式不正確");
-          sectionResults.push({ status: "fulfilled", value: data38 });
-          used38 = true;
-          extractModels.push("3.8 Flash");
+          ], "gemini-4-hydrogen");
+          if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error("Gemini 4 Hydrogen 回傳格式不正確");
+          sectionResults.push({ status: "fulfilled", value: dataStrong });
+          usedStrong = true;
+          extractModels.push("Gemini 4 Hydrogen");
         } catch (e) {
-          progress.note("3.8 額度用完或失敗，改用 3.5 Flash Lite 抓字…");
+          progress.note("Gemini 4 Hydrogen 額度用完或失敗，改用 3.5 Flash Lite 抓字…");
         }
       }
-      if (!used38) {
+      if (!usedStrong) {
         extractModels.push("3.5 Flash Lite");
         let liteResults = await Promise.allSettled(group.liteJobs.map(async (job, ji) => {
           if (ji) await sleepMs(ji * 400);
@@ -781,7 +781,7 @@ ${jsonTail}`;
       }
       progress.note("");
     }
-    const all38 = extractModels.length > 0 && extractModels.every((m) => m === "3.8 Flash");
+    const allStrong = extractModels.length > 0 && extractModels.every((m) => m === "Gemini 4 Hydrogen");
     const extractModelLabel = [...new Set(extractModels)].join("＋");
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
@@ -871,7 +871,7 @@ ${jsonTail}`;
 
     /* 核對（只限訂正辨識）：與第二段平行跑，逐個檢查是否真的有紅筆/螢光筆標記。
        只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
-    if (!wordListMode && !all38) {
+    if (!wordListMode && !allStrong) {
       const verifyPrompt = `你是核對員。附圖是同一張照片切成的上/中/下放大區塊（有重疊）。下面清單是辨識出的單字，請逐個在圖裡找到每個字，檢查它有沒有被紅筆或螢光筆標記。只要清單裡有字沒被標記，就列出來。
 標記算：螢光筆塗在字上、紅筆底線、紅筆圈字。
 不算：只有鉛筆/黑筆/藍筆、紅筆箭頭穿過、字底下的紅筆手寫字（那可能是下方單字的註解）、旁邊的字被塗但這個字沒塗。
@@ -1642,7 +1642,7 @@ const CHANGELOG = [
     version: 1,
     date: "2026-12-20",
     items: [
-      "拍照辨識更準：先用 3.8 Flash 抓字，額度用完自動改用 Lite；紅筆和任何顏色螢光筆都會抓。",
+      "拍照辨識更準：先用 Gemini 4 Hydrogen 抓字，額度用完自動改用 Lite；紅筆和任何顏色螢光筆都會抓。",
       "新增「單字清單辨識」：整張單字表不用標記也能抓。",
       "複習新增「刷單字」和「易混淆」模式，測驗新增「易混淆二選一」。",
       "主頁可直接輸入單字生成卡片；原文和例句分開顯示。",
@@ -1721,6 +1721,16 @@ const CHANGELOG = [
       "第一次進來的人還是會先看到網站介紹，只跳一次，看完就不再跳；已經在用的人不會跳。",
     ],
     note: "注意：更新後請滑掉重開一次，才會看到按鈕消失。",
+  },
+  {
+    version: 9,
+    date: "2026-12-20",
+    items: [
+      "拍照抓字換成新模型 Gemini 4 Hydrogen，抓標記的單字應該更準；不用改任何設定，照常拍照辨識就好。",
+      "免費額度跟以前一樣，每天 20 次；額度用完或失敗時，會自動改用 3.5 Flash Lite 繼續抓，不用你處理。",
+      "卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite。",
+    ],
+    note: "注意：辨識還是可能多抓或漏抓，存入前請自己檢查一次。更新後請滑掉重開一次。",
   },
 ];
 
