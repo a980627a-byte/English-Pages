@@ -181,8 +181,8 @@ function renderReviewStage() {
       </div>
 
       <div class="flashcard-front">
-        <h2 class="term-title">${escapeHtml(card.term)}</h2>
-        <div class="term-sub">${card.pos ? `<span class="fam-pos">${escapeHtml(card.pos)}</span> ` : ""}${escapeHtml(card.phonetic || "")}</div>
+        <h2 class="term-title">${escapeHtml(card.term)}${card.pos ? ` <span class="fam-pos">${escapeHtml(card.pos)}</span>` : ""}</h2>
+        <div class="term-sub">${escapeHtml(card.phonetic || "")}</div>
       </div>
 
       ${
