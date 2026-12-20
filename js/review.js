@@ -164,11 +164,16 @@ function reconcileRound(mode, eligibleCards) {
     const known = new Set(order);
     const newIds = shuffleArray(eligibleCards.map((c) => String(c.id)).filter((id) => !known.has(id)));
     for (const id of newIds) {
-      const pos = index + Math.floor(Math.random() * (order.length - index + 1));
+      const start = Math.min(index + 1, order.length);
+      const pos = start + Math.floor(Math.random() * (order.length - start + 1));
       order.splice(pos, 0, id);
     }
+    if (stored.currentId != null && index < order.length) {
+      const pos = order.indexOf(String(stored.currentId));
+      if (pos >= 0) index = pos;
+    }
   }
-  rounds[key] = { order, index };
+  rounds[key] = { order, index, currentId: order[index] ?? null };
   saveStoredRounds(rounds);
   return { cards: order.map((id) => byId.get(id)), index };
 }
@@ -176,7 +181,8 @@ function persistRound(mode, cards, index) {
   const key = state.roundKeys[mode];
   if (!key) return;
   const rounds = loadStoredRounds();
-  rounds[key] = { order: cards.map((c) => String(c.id)), index };
+  const order = cards.map((c) => String(c.id));
+  rounds[key] = { order, index, currentId: order[index] ?? null };
   saveStoredRounds(rounds);
 }
 function syncActiveDeck() {
@@ -248,6 +254,7 @@ async function loadReviewCards() {
 }
 
 function renderReviewStage() {
+  syncActiveDeck();
   if (state.mode === "swipe") { renderSwipeStage(); return; }
   if (state.mode === "confusable") { renderConfusableStage(); return; }
   const stage = $("reviewStage");
@@ -255,7 +262,7 @@ function renderReviewStage() {
     stage.innerHTML = `
       <div class="card review-card empty-state">
         <p>目前沒有符合條件的單字</p>
-        <span>可調整上方篩選條件，或點擊「重新整理」再複習一次。</span>
+        <span>可調整上方篩選條件，或點擊「重新一輪」重新隨機排順序。</span>
       </div>`;
     return;
   }
@@ -508,7 +515,7 @@ function renderSwipeStage() {
     stage.innerHTML = `
       <div class="card review-card empty-state">
         <p>目前沒有符合條件的單字</p>
-        <span>可調整上方篩選條件，或點擊「重新整理」再複習一次。</span>
+        <span>可調整上方篩選條件，或點擊「重新一輪」重新隨機排順序。</span>
       </div>`;
     return;
   }
@@ -751,12 +758,14 @@ function setupKeyboardShortcuts() {
   });
 }
 
+window.addEventListener("pagehide", syncActiveDeck);
+document.addEventListener("visibilitychange", () => { if (document.hidden) syncActiveDeck(); });
 document.addEventListener("DOMContentLoaded", async () => {
   VocabStore.init("guest");
   $("reviewSourceFilter").addEventListener("change", loadReviewCards);
   $("reviewTagFilter").addEventListener("change", loadReviewCards);
   $("reviewFamiliarityFilter").addEventListener("change", loadReviewCards);
-  $("reloadReviewBtn").addEventListener("click", loadReviewCards);
+  $("reloadReviewBtn").addEventListener("click", () => window.startNewRound(state.mode));
   $("modeSwipeBtn").addEventListener("click", () => window.setReviewMode("swipe"));
   $("modeFamiliarityBtn").addEventListener("click", () => window.setReviewMode("familiarity"));
   $("modeConfusableBtn").addEventListener("click", () => window.setReviewMode("confusable"));
