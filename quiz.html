@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest-v2.json" />
   <script>try{if(localStorage.getItem("gsat_theme")==="dark")document.documentElement.dataset.theme="dark";}catch(e){}</script>
-  <link rel="stylesheet" href="./css/style.css?v=20261220wrong1" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220quiztabs1" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,6 +27,12 @@
     </header>
 
     <main class="main-content">
+      <div class="quiz-seg quiz-tabs" id="quizTabSeg" role="group" aria-label="測驗頁分頁">
+        <button type="button" data-tab="quiz" class="active">測驗</button>
+        <button type="button" data-tab="wrong">錯題</button>
+      </div>
+
+      <div id="quizTabPanel" class="quiz-tab-panel">
       <div class="quiz-setup card">
         <div class="quiz-seg" id="quizModeSeg" role="group" aria-label="測驗模式">
           <button type="button" data-mode="en2zh" class="active">看英文選中文</button>
@@ -47,8 +53,12 @@
       </div>
 
       <div id="quizStats" class="quiz-stats card"></div>
-      <div id="quizWrongPanel" class="quiz-wrong-panel card"></div>
       <div id="quizStage" class="quiz-stage"></div>
+      </div>
+
+      <div id="quizWrongTabPanel" class="quiz-tab-panel" hidden>
+        <div id="quizWrongPanel" class="quiz-wrong-panel card"></div>
+      </div>
     </main>
 
     <nav class="bottom-nav no-print" aria-label="手機導覽列">
@@ -60,9 +70,9 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="./js/storage.js?v=20261220wrong1"></script>
+  <script src="./js/storage.js?v=20261220quiztabs1"></script>
   <script src="./js/spotify.js"></script>
-  <script src="./js/quiz.js?v=20261220wrong1"></script>
+  <script src="./js/quiz.js?v=20261220quiztabs1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>

@@ -67,6 +67,7 @@ const quiz = {
   score: 0,
   picked: null,
   wrong: [],
+  tab: "quiz",
   wrongScope: "today",
   current: null,
 };
@@ -115,7 +116,19 @@ function renderQuizWrongPanel() {
     renderQuizWrongPanel();
   }));
   const retest = $("quizRetestWrongListBtn");
-  if (retest) retest.addEventListener("click", () => startQuiz(rows.map((r) => r.card), { allCards: true }));
+  if (retest) retest.addEventListener("click", () => {
+    setQuizTab("quiz");
+    startQuiz(rows.map((r) => r.card), { allCards: true });
+  });
+}
+function setQuizTab(tab) {
+  quiz.tab = tab === "wrong" ? "wrong" : "quiz";
+  syncSeg("quizTabSeg", "tab", quiz.tab);
+  const quizPanel = $("quizTabPanel");
+  const wrongPanel = $("quizWrongTabPanel");
+  if (quizPanel) quizPanel.hidden = quiz.tab !== "quiz";
+  if (wrongPanel) wrongPanel.hidden = quiz.tab !== "wrong";
+  if (quiz.tab === "wrong") renderQuizWrongPanel();
 }
 function saveQuizProgress() {
   if (!quiz.order.length || quiz.index >= quiz.order.length) { localStorage.removeItem(QUIZ_PROGRESS_KEY); return; }
@@ -357,6 +370,10 @@ function bindSeg(id, key, parse) {
 
 document.addEventListener("DOMContentLoaded", () => {
   VocabStore.init("guest");
+  $("quizTabSeg")?.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => setQuizTab(btn.dataset.tab));
+  });
+  setQuizTab("quiz");
   bindSeg("quizModeSeg", "mode", (v) => v);
   bindSeg("quizSourceSeg", "source", (v) => v);
   bindSeg("quizCountSeg", "count", (v) => Number(v));
