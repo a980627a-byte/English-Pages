@@ -352,8 +352,7 @@ window.VocabStore = (() => {
     return { deleted: true, stats: getStats() };
   }
 
-  /* 匯出備份：全部卡片（含紀錄/熟悉度）、今日活動計數、原圖（base64）。
-     不含 API Key。 */
+  /* 匯出備份：全部卡片（含紀錄/熟悉度）、今日活動計數、原圖（base64）、API Key。 */
   async function exportBackup() {
     const notes = await getNotes();
     let activity = null;
@@ -365,6 +364,7 @@ window.VocabStore = (() => {
       version: 1,
       exported_at: new Date().toISOString(),
       cards: getCards(),
+      api_key: (localStorage.getItem("gsat_gemini_api_key") || "").trim(),
       activity,
       today,
       notes: notes.map((n) => ({
@@ -470,7 +470,10 @@ window.VocabStore = (() => {
       localStorage.setItem(todayKey, JSON.stringify({ date: data.today.date, count }));
     }
 
-    return { added, updated, notes: notesToPut.length, stats: getStats() };
+    const backupApiKey = typeof data.api_key === "string" ? data.api_key.trim() : "";
+    if (backupApiKey) localStorage.setItem("gsat_gemini_api_key", backupApiKey);
+
+    return { added, updated, notes: notesToPut.length, api_key_restored: Boolean(backupApiKey), stats: getStats() };
   }
 
 

@@ -1343,7 +1343,7 @@ function closeModal() {
   $("imageModal").classList.add("hidden");
 }
 
-/* 匯出備份：下載 JSON（卡片、紀錄、今日計數、原圖；不含 API Key） */
+/* 匯出備份：下載 JSON（卡片、紀錄、今日計數、原圖、API Key） */
 async function exportBackupFile() {
   try {
     const data = await VocabStore.exportBackup();
@@ -1378,12 +1378,18 @@ async function importBackupFile(file) {
     return;
   }
   const noteCount = Array.isArray(data.notes) ? data.notes.length : 0;
-  if (!window.confirm(`匯入備份？\n備份裡有 ${data.cards.length} 張卡、${noteCount} 張原圖。\n同一個單字會以備份為準更新，現有其他卡不會被刪。`)) return;
+  const keyNote = typeof data.api_key === "string" && data.api_key.trim() ? "\n備份含 API Key，匯入後會一併還原。" : "";
+  if (!window.confirm(`匯入備份？\n備份裡有 ${data.cards.length} 張卡、${noteCount} 張原圖。${keyNote}\n同一個單字會以備份為準更新，現有其他卡不會被刪。`)) return;
   try {
     const r = await VocabStore.importBackup(data);
+    if (r.api_key_restored) {
+      const keyInput = $("staticApiKeyInput");
+      if (keyInput) keyInput.value = localStorage.getItem("gsat_gemini_api_key") || "";
+      $("apiKeyGuide")?.classList.add("hidden");
+    }
     updateStatsUI(r.stats);
     loadLibrary();
-    showToast(`匯入完成：新增 ${r.added} 張、更新 ${r.updated} 張、原圖 ${r.notes} 張`);
+    showToast(`匯入完成：新增 ${r.added} 張、更新 ${r.updated} 張、原圖 ${r.notes} 張${r.api_key_restored ? "、API Key 已還原" : ""}`);
   } catch (err) {
     showToast("匯入失敗：" + err.message);
   }
