@@ -290,7 +290,7 @@ function renderConfusableStage() {
   const flipHtml = (term, pos, meaning, rawExample) => {
     const example = cleanExample(rawExample);
     const termLen = String(term || "").replace(/\s+/g, "").length;
-    const termSize = termLen <= 8 ? "1.6rem" : termLen <= 11 ? "1.25rem" : termLen <= 14 ? "1.05rem" : "0.9rem";
+    const termSize = termLen <= 6 ? "1.45rem" : termLen <= 8 ? "1.1rem" : termLen <= 11 ? "1rem" : termLen <= 14 ? "0.88rem" : "0.78rem";
     return `
     <div class="confusable-flip" onclick="if(Date.now()>=confusableSuppressClickUntil)this.classList.toggle('flipped')" role="button" aria-label="${escapeHtml(term)} 點一下翻面">
       <div class="confusable-flip-inner">
