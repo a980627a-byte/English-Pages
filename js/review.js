@@ -175,7 +175,7 @@ function renderReviewStage() {
 
       <div class="flashcard-front">
         <h2 class="term-title">${escapeHtml(card.term)}</h2>
-        <div class="term-sub">${escapeHtml([card.pos, card.phonetic].filter(Boolean).join(" "))}</div>
+        <div class="term-sub">${card.pos ? `<span class="fam-pos">${escapeHtml(card.pos)}</span> ` : ""}${escapeHtml(card.phonetic || "")}</div>
       </div>
 
       ${
@@ -183,7 +183,7 @@ function renderReviewStage() {
           ? `<div class="hint" style="text-align:center;margin-top:16px;">點擊字卡任意處或按空白鍵翻轉查看解答</div>`
           : `
         <div class="answer-box">
-          <p class="meaning-zh">${escapeHtml(card.term)}${card.pos ? ` (${escapeHtml(card.pos)})` : ""} — ${escapeHtml(card.meaning_zh)}</p>
+          <p class="meaning-zh">${escapeHtml(card.term)}${card.pos ? ` (<span class="fam-pos">${escapeHtml(card.pos)}</span>)` : ""} — ${escapeHtml(card.meaning_zh)}</p>
           ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
           ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
           ${
@@ -293,7 +293,7 @@ function renderSwipeStage() {
           <div class="hint">點卡片翻面，左右滑換張</div>
         </div>` : `
         <div class="swipe-face swipe-back">
-          <p class="meaning-zh swipe-meaning">${escapeHtml(card.meaning_zh)}</p>
+          <p class="meaning-zh swipe-meaning">${escapeHtml(card.meaning_zh)}${card.pos ? ` <span class="swipe-pos">${escapeHtml(card.pos)}</span>` : ""}</p>
           ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
           ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
           ${card.collocations ? `<div class="detail-block"><strong>常用搭配詞：</strong>${escapeHtml(card.collocations)}
