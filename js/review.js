@@ -282,7 +282,14 @@ function renderConfusableStage() {
   const card = deck[state.confusableIndex];
   const others = VocabStore.confusableOthers(card);
   const all = VocabStore.getCards();
-  const flipHtml = (term, pos, meaning, example) => `
+  const cleanExample = (text) => {
+    const s = String(text || "");
+    const idx = s.lastIndexOf("補充例句：");
+    return (idx >= 0 ? s.slice(idx + "補充例句：".length) : s).trim();
+  };
+  const flipHtml = (term, pos, meaning, rawExample) => {
+    const example = cleanExample(rawExample);
+    return `
     <div class="confusable-flip" onclick="if(Date.now()>=confusableSuppressClickUntil)this.classList.toggle('flipped')" role="button" aria-label="${escapeHtml(term)} 點一下翻面">
       <div class="confusable-flip-inner">
         <div class="confusable-face confusable-front">
@@ -295,6 +302,7 @@ function renderConfusableStage() {
         </div>
       </div>
     </div>`;
+  };
   const rightCols = others.length
     ? others.map((e) => {
         const found = all.find((c) => String(c.term || "").trim().toLowerCase() === e.term.toLowerCase());
