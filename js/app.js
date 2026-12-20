@@ -1460,11 +1460,28 @@ function bindEvents() {
 
 bindEvents();
 
+function maybeShowSilentReminder() {
+  if (localStorage.getItem("gsat_silent_reminder_shown")) return;
+  const modal = $("silentReminder");
+  if (!modal) return;
+  localStorage.setItem("gsat_silent_reminder_shown", "1");
+  modal.classList.remove("hidden");
+  const ok = $("silentReminderOk");
+  if (ok && !ok.dataset.bound) {
+    ok.dataset.bound = "1";
+    ok.addEventListener("click", () => modal.classList.add("hidden"));
+  }
+}
+
 function initApiKeyGuide() {
   const keyInput = $("staticApiKeyInput");
   const guide = $("apiKeyGuide");
   if (!guide || guide.dataset.bound) return;
   guide.dataset.bound = "1";
+  // 已有 Key 的舊使用者不跳靜音提醒，只給第一次存 Key 的人
+  if ((localStorage.getItem("gsat_gemini_api_key") || "").trim() && !localStorage.getItem("gsat_silent_reminder_shown")) {
+    localStorage.setItem("gsat_silent_reminder_shown", "1");
+  }
   $("apiKeyGuideClose")?.addEventListener("click", () => guide.classList.add("hidden"));
   const guideInput = $("apiKeyGuideInput");
   guideInput?.addEventListener("input", () => {
@@ -1474,6 +1491,7 @@ function initApiKeyGuide() {
     if (keyInput) keyInput.value = v;
     guide.classList.add("hidden");
     showToast("API Key 已儲存，之後不會再跳這個頁面");
+    maybeShowSilentReminder();
   });
   $("changeOwnKeyBtn")?.addEventListener("click", () => {
     if (guideInput) guideInput.value = "";
@@ -1493,8 +1511,10 @@ document.addEventListener("DOMContentLoaded", () => {
   initApiKeyGuide();
   if ($("saveStaticApiKeyBtn")) {
     $("saveStaticApiKeyBtn").addEventListener("click", () => {
-      localStorage.setItem("gsat_gemini_api_key", (keyInput?.value || "").trim());
+      const v = (keyInput?.value || "").trim();
+      localStorage.setItem("gsat_gemini_api_key", v);
       showToast("Gemini API Key 已儲存於此瀏覽器");
+      if (v) maybeShowSilentReminder();
     });
   }
 });
