@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#1d3557" />
   <title>學測英文訂正本</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220d" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220e" />
 </head>
 <body>
   <div class="app-shell">
@@ -23,6 +23,7 @@
         <button id="saveStaticApiKeyBtn" class="btn btn-primary btn-sm" type="button">儲存 Key</button>
         <button id="changeOwnKeyBtn" class="btn btn-outline btn-sm" type="button">換成我自己的 Key</button>
         <button id="spotifyConnectBtn" class="btn btn-outline btn-sm" type="button">連結 Spotify</button>
+        <button id="spotifyGuideBtn" class="btn btn-outline btn-sm" type="button">Spotify 教學</button>
         <label style="display:inline-flex;gap:4px;align-items:center;font-size:0.82rem;"><input id="spotifyResumeToggle" type="checkbox" /> 朗讀後自動續播</label>
       </div>
     </header>
@@ -233,11 +234,32 @@
     </div>
 
 
+
+    <div id="spotifyGuide" class="apikey-guide hidden" role="dialog" aria-modal="true" aria-labelledby="spotifyGuideTitle">
+      <div class="apikey-guide-card">
+        <button id="spotifyGuideClose" class="apikey-guide-close" type="button" aria-label="關閉">×</button>
+        <h2 id="spotifyGuideTitle"><svg width="28" height="28" viewBox="0 0 24 24" style="vertical-align:-6px;margin-right:8px;" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#1DB954"/><path d="M17.9 10.9c-2.9-1.7-7.7-1.9-10.5-1-.5.1-1-.2-1.1-.6-.1-.5.2-1 .6-1.1 3.2-1 8.5-.8 11.9 1.1.4.2.6.8.3 1.2-.2.4-.8.6-1.2.4zm-.3 2.9c-.2.4-.7.5-1 .3-2.4-1.5-6.1-1.9-9-1-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.3-1 7.5-.5 10.2 1.2.4.2.5.7.3 1zm-1 2.8c-.2.3-.6.4-.9.2-2.1-1.3-4.8-1.6-7.9-.9-.3.1-.7-.1-.8-.5-.1-.3.1-.7.5-.8 3.5-.8 6.6-.4 9 1.1.3.2.4.6.1.9z" fill="#fff"/></svg>連結 Spotify</h2>
+        <p class="apikey-guide-intro">朗讀單字時音樂會被打斷，連結後朗讀完音樂自動續播。用你自己的 Spotify App，只存在你的手機。</p>
+        <ol class="apikey-guide-steps">
+          <li>點下面按鈕，登入 Spotify 開發者頁</li>
+          <li>點 Create app，名字隨便打</li>
+          <li>Redirect URI 貼上這個網址：
+            <span style="display:flex;gap:6px;margin-top:6px;"><input id="spotifyRedirectUri" type="text" readonly value="https://a980627a-byte.github.io/English-Pages/spotify-callback.html" style="flex:1;font-size:0.78rem;padding:6px 8px;" /><button id="spotifyCopyRedirect" class="btn btn-outline btn-sm" type="button">複製</button></span>
+          </li>
+          <li>複製 Client ID 回來貼在下面</li>
+          <li>點「連結 Spotify」授權，就完成了</li>
+        </ol>
+        <a class="btn btn-primary btn-lg apikey-guide-btn" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">去建我的 Spotify App</a>
+        <input id="spotifyClientIdInput" type="text" placeholder="把 Client ID 貼在這裡" autocomplete="off" />
+        <p class="apikey-guide-note">貼上自動儲存，只存在你的手機。存好後點首頁「連結 Spotify」授權。</p>
+      </div>
+    </div>
+
   <div id="toast" class="toast hidden no-print"></div>
 
-  <script src="./js/storage.js?v=20261220d"></script>
-  <script src="./js/spotify.js?v=20261220d"></script>
-  <script src="./js/ceec-levels.js?v=20261220d"></script>
-  <script src="./js/app.js?v=20261220d"></script>
+  <script src="./js/storage.js?v=20261220e"></script>
+  <script src="./js/spotify.js?v=20261220e"></script>
+  <script src="./js/ceec-levels.js?v=20261220e"></script>
+  <script src="./js/app.js?v=20261220e"></script>
 </body>
 </html>

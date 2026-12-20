@@ -1,5 +1,8 @@
 // Spotify 自動續播：朗讀前確認正在播放，朗讀結束後呼叫 Spotify 繼續播放
-const SPOTIFY_CLIENT_ID = "f24dccce05d843efa79999dfd3a0d454";
+// Client ID 由每位使用者自己填，只存在自己手機
+function spotifyClientId() {
+  return (localStorage.getItem("spotify_client_id") || "").trim();
+}
 const SPOTIFY_REDIRECT_URI =
   "https://a980627a-byte.github.io/English-Pages/spotify-callback.html";
 const SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state";
@@ -36,11 +39,12 @@ const SpotifyResume = (() => {
   }
 
   async function connect() {
+    if (!spotifyClientId()) return false;
     const verifier = randomString(64);
     localStorage.setItem("spotify_code_verifier", verifier);
     const challenge = base64Url(await sha256(verifier));
     const params = new URLSearchParams({
-      client_id: SPOTIFY_CLIENT_ID,
+      client_id: spotifyClientId(),
       response_type: "code",
       redirect_uri: SPOTIFY_REDIRECT_URI,
       scope: SPOTIFY_SCOPES,
@@ -54,7 +58,7 @@ const SpotifyResume = (() => {
     const res = await fetch("https://accounts.spotify.com/api/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: SPOTIFY_CLIENT_ID, ...body }),
+      body: new URLSearchParams({ client_id: spotifyClientId(), ...body }),
     });
     if (!res.ok) throw new Error("spotify token failed");
     const data = await res.json();
@@ -141,6 +145,6 @@ const SpotifyResume = (() => {
     try { await api("/me/player/play", "PUT"); } catch {}
   }
 
-  return { enabled, setEnabled, connected, connect, handleCallback, beforeSpeech, afterSpeech, resumeEarly };
+  return { enabled, setEnabled, connected, connect, handleCallback, beforeSpeech, afterSpeech, resumeEarly, clientId: spotifyClientId };
 })();
 window.SpotifyResume = SpotifyResume;

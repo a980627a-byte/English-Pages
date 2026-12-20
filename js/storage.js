@@ -365,6 +365,7 @@ window.VocabStore = (() => {
       exported_at: new Date().toISOString(),
       cards: getCards(),
       api_key: (localStorage.getItem("gsat_gemini_api_key") || "").trim(),
+      spotify_client_id: (localStorage.getItem("spotify_client_id") || "").trim(),
       activity,
       today,
       notes: notes.map((n) => ({
@@ -472,8 +473,10 @@ window.VocabStore = (() => {
 
     const backupApiKey = typeof data.api_key === "string" ? data.api_key.trim() : "";
     if (backupApiKey) localStorage.setItem("gsat_gemini_api_key", backupApiKey);
+    const backupSpotifyId = typeof data.spotify_client_id === "string" ? data.spotify_client_id.trim() : "";
+    if (backupSpotifyId) localStorage.setItem("spotify_client_id", backupSpotifyId);
 
-    return { added, updated, notes: notesToPut.length, api_key_restored: Boolean(backupApiKey), stats: getStats() };
+    return { added, updated, notes: notesToPut.length, api_key_restored: Boolean(backupApiKey), spotify_id_restored: Boolean(backupSpotifyId), stats: getStats() };
   }
 
 

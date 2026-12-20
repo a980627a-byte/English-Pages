@@ -1378,7 +1378,7 @@ async function importBackupFile(file) {
     return;
   }
   const noteCount = Array.isArray(data.notes) ? data.notes.length : 0;
-  const keyNote = typeof data.api_key === "string" && data.api_key.trim() ? "\n備份含 API Key，匯入後會一併還原。" : "";
+  const keyNote = (typeof data.api_key === "string" && data.api_key.trim() ? "\n備份含 API Key，匯入後會一併還原。" : "") + (typeof data.spotify_client_id === "string" && data.spotify_client_id.trim() ? "\n備份含 Spotify Client ID，匯入後會一併還原。" : "");
   if (!window.confirm(`匯入備份？\n備份裡有 ${data.cards.length} 張卡、${noteCount} 張原圖。${keyNote}\n同一個單字會以備份為準更新，現有其他卡不會被刪。`)) return;
   try {
     const r = await VocabStore.importBackup(data);
@@ -1508,8 +1508,27 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.textContent = SpotifyResume.connected() ? "Spotify 已連結" : "連結 Spotify";
     toggle.checked = SpotifyResume.enabled();
   };
+  const guide = document.getElementById("spotifyGuide");
+  const openGuide = () => guide?.classList.remove("hidden");
+  document.getElementById("spotifyGuideBtn")?.addEventListener("click", openGuide);
+  document.getElementById("spotifyGuideClose")?.addEventListener("click", () => guide?.classList.add("hidden"));
+  document.getElementById("spotifyCopyRedirect")?.addEventListener("click", async () => {
+    const v = document.getElementById("spotifyRedirectUri")?.value || "";
+    try { await navigator.clipboard.writeText(v); showToast("Redirect URI 已複製"); }
+    catch { document.getElementById("spotifyRedirectUri")?.select(); }
+  });
+  const idInput = document.getElementById("spotifyClientIdInput");
+  if (idInput) idInput.value = localStorage.getItem("spotify_client_id") || "";
+  idInput?.addEventListener("input", () => {
+    const v = (idInput.value || "").trim();
+    if (v.length < 20) return;
+    localStorage.setItem("spotify_client_id", v);
+    showToast("Client ID 已儲存，點「連結 Spotify」授權");
+  });
   btn.addEventListener("click", () => {
-    if (!SpotifyResume.connected()) SpotifyResume.connect();
+    if (SpotifyResume.connected()) return;
+    if (!SpotifyResume.clientId()) { openGuide(); return; }
+    SpotifyResume.connect();
   });
   toggle.addEventListener("change", () => SpotifyResume.setEnabled(toggle.checked));
   refresh();
