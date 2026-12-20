@@ -507,8 +507,8 @@ async function cropImageSections(dataUrl) {
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const isRateLimitErr = (err) => err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(err?.message || "");
 
-async function callGeminiJson(apiKey, parts) {
-  const candidateModels = ["gemini-3.5-flash-lite"];
+async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite") {
+  const candidateModels = [modelName];
   let lastErr = "Gemini API 呼叫失敗";
   for (const modelName of candidateModels) {
     const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -658,9 +658,10 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、context_original（圖片中包含該字的原句，沒有就空字串）。
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
-    /* 每張照片切成上/中/下三個重疊區塊，平行辨識後合併去重 */
-    const sectionJobs = [];
+    /* 第一段抓字：先用 gemini-3.8-flash 整張抓一次；失敗/額度用完，
+       該張自動切回 lite 三段切圖＋整張邏輯。兩張照片逐張判斷。 */
     const verifyCrops = []; /* 放大切圖留給核對用，標記看得更清楚 */
+    const photoGroups = [];
     for (let i = 0; i < state.currentImageDataUrls.length; i++) {
       let sections;
       try {
@@ -668,45 +669,75 @@ ${jsonTail}`;
       } catch (e) {
         sections = [String(state.currentImageDataUrls[i] || "").split(",")[1] || ""];
       }
-      /* 整張照片再抓一次，與三區結果合併，補區塊漏抓的標記 */
+      sections.forEach((data) => { if (data) verifyCrops.push(data); });
       const wholeData = String(state.currentImageDataUrls[i] || "").split(",")[1] || "";
+      const whereWhole = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
+      const liteJobs = [];
       if (wholeData) {
-        const whereWhole = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
-        sectionJobs.push(() => callGeminiJson(apiKey, [
+        liteJobs.push(() => callGeminiJson(apiKey, [
           { text: `這是${whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
         ]));
       }
       sections.forEach((data, si) => {
-        if (data) verifyCrops.push(data);
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
         const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的${wordListMode ? "英文單字" : "標記"}。\n` : "";
-        sectionJobs.push(() => callGeminiJson(apiKey, [
+        liteJobs.push(() => callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
         ]));
       });
+      photoGroups.push({
+        wholeData,
+        mime: rawBlobs[i].type || "image/jpeg",
+        whereWhole,
+        liteJobs,
+      });
     }
-    /* 錯開送出，避免同一瞬間爆發撞到每分鐘請求上限 */
-    let sectionResults = await Promise.allSettled(sectionJobs.map(async (job, ji) => {
-      if (ji) await sleepMs(ji * 400);
-      return job();
-    }));
-    /* 失敗的區塊等待後自動重試一次，不直接放棄 */
-    const failedIdx = sectionResults.map((r, ri) => r.status === "rejected" ? ri : -1).filter((ri) => ri >= 0);
-    if (failedIdx.length) {
-      const rateLimited = failedIdx.some((ri) => isRateLimitErr(sectionResults[ri].reason));
-      progress.note(rateLimited
-        ? `請求太頻繁，等待後重試 ${failedIdx.length} 個區塊…`
-        : `有 ${failedIdx.length} 個區塊失敗，等待後重試…`);
-      await sleepMs(rateLimited ? 8000 : 4000);
-      const retryResults = await Promise.allSettled(failedIdx.map(async (ri, k) => {
-        if (k) await sleepMs(k * 500);
-        return sectionJobs[ri]();
-      }));
-      retryResults.forEach((r, k) => { sectionResults[failedIdx[k]] = r; });
+    const extractModels = [];
+    let sectionResults = [];
+    for (const group of photoGroups) {
+      let used38 = false;
+      if (group.wholeData) {
+        try {
+          progress.note("用 3.8 Flash 抓字中…");
+          const data38 = await callGeminiJson(apiKey, [
+            { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
+            { inline_data: { mime_type: group.mime, data: group.wholeData } },
+          ], "gemini-3.8-flash");
+          if (!data38 || !Array.isArray(data38.items)) throw new Error("3.8 回傳格式不正確");
+          sectionResults.push({ status: "fulfilled", value: data38 });
+          used38 = true;
+          extractModels.push("3.8 Flash");
+        } catch (e) {
+          progress.note("3.8 額度用完或失敗，改用 3.5 Flash Lite 抓字…");
+        }
+      }
+      if (!used38) {
+        extractModels.push("3.5 Flash Lite");
+        let liteResults = await Promise.allSettled(group.liteJobs.map(async (job, ji) => {
+          if (ji) await sleepMs(ji * 400);
+          return job();
+        }));
+        const failedIdx = liteResults.map((r, ri) => r.status === "rejected" ? ri : -1).filter((ri) => ri >= 0);
+        if (failedIdx.length) {
+          const rateLimited = failedIdx.some((ri) => isRateLimitErr(liteResults[ri].reason));
+          progress.note(rateLimited
+            ? `請求太頻繁，等待後重試 ${failedIdx.length} 個區塊…`
+            : `有 ${failedIdx.length} 個區塊失敗，等待後重試…`);
+          await sleepMs(rateLimited ? 8000 : 4000);
+          const retryResults = await Promise.allSettled(failedIdx.map(async (ri, k) => {
+            if (k) await sleepMs(k * 500);
+            return group.liteJobs[ri]();
+          }));
+          retryResults.forEach((r, k) => { liteResults[failedIdx[k]] = r; });
+        }
+        sectionResults.push(...liteResults);
+      }
       progress.note("");
     }
+    const all38 = extractModels.length > 0 && extractModels.every((m) => m === "3.8 Flash");
+    const extractModelLabel = [...new Set(extractModels)].join("＋");
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
       const firstErr = sectionResults.find((r) => r.status === "rejected");
@@ -776,7 +807,7 @@ ${jsonTail}`;
       }
     }
     stage1.summary = stage1.items.length
-      ? `共辨識出 ${stage1.items.length} 個單字，請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
+      ? `共辨識出 ${stage1.items.length} 個單字（${extractModelLabel} 抓字），請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
       : "";
     const terms = stage1.items;
     if (!terms.length) {
@@ -790,12 +821,12 @@ ${jsonTail}`;
 
     /* 第一段完成：先把全部單字列出來，第二段逐批把內容填進去 */
     state.extractedItems = terms.map((t) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", _selected: true, _pending: true, _uid: terms.indexOf(t) }));
-    $("extractSummary").textContent = `已抓到 ${terms.length} 個單字，卡片內容生成中…`;
+    $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
 
     /* 核對（只限訂正辨識）：與第二段平行跑，逐個檢查是否真的有紅筆/螢光筆標記。
        只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
-    if (!wordListMode) {
+    if (!wordListMode && !all38) {
       const verifyPrompt = `你是核對員。附圖是同一張照片切成的上/中/下放大區塊（有重疊）。下面清單是辨識出的單字，請逐個在圖裡找到每個字，檢查它有沒有被紅筆或螢光筆標記。只要清單裡有字沒被標記，就列出來。
 標記算：螢光筆塗在字上、紅筆底線、紅筆圈字。
 不算：只有鉛筆/黑筆/藍筆、紅筆箭頭穿過、字底下的紅筆手寫字（那可能是下方單字的註解）、旁邊的字被塗但這個字沒塗。
@@ -1429,8 +1460,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const keyInput = $("staticApiKeyInput");
   if (keyInput) keyInput.value = localStorage.getItem("gsat_gemini_api_key") || "";
   const guide = $("apiKeyGuide");
-  if (guide && !(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
-    guide.classList.remove("hidden");
+  if (guide) {
     $("apiKeyGuideClose")?.addEventListener("click", () => guide.classList.add("hidden"));
     const guideInput = $("apiKeyGuideInput");
     guideInput?.addEventListener("input", () => {
@@ -1441,6 +1471,13 @@ document.addEventListener("DOMContentLoaded", () => {
       guide.classList.add("hidden");
       showToast("API Key 已儲存，之後不會再跳這個頁面");
     });
+    $("changeOwnKeyBtn")?.addEventListener("click", () => {
+      if (guideInput) guideInput.value = "";
+      guide.classList.remove("hidden");
+    });
+    if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+      guide.classList.remove("hidden");
+    }
   }
   if ($("saveStaticApiKeyBtn")) {
     $("saveStaticApiKeyBtn").addEventListener("click", () => {
