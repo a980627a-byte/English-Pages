@@ -110,7 +110,7 @@ window.VocabStore = (() => {
       activityTotals.swipe += Number(c.swipe_count || 0);
       activityTotals.familiarity += Number(c.familiarity_count || 0);
       activityTotals.quiz += Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0);
-      if (Number(c.swipe_count || 0) > 0 || Number(c.familiarity_count || 0) > 0 || Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0) > 0) studiedCount += 1;
+      studiedCount += Number(c.swipe_count || 0) + Number(c.familiarity_count || 0) + Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0);
       if (c.source_tags) {
         c.source_tags.split(",").forEach((t) => {
           const clean = t.trim();
@@ -123,7 +123,7 @@ window.VocabStore = (() => {
       due_count: cards.length,
       mastered_count: masteredCount,
       hard_cards_count: hardCount,
-      studied_cards_count: studiedCount,
+      studied_total_count: studiedCount,
       reviewed_today: getActivityToday().total,
       activity_today: getActivityToday(),
       activity_totals: activityTotals,
