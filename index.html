@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#1d3557" />
   <title>學測英文訂正本</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220f" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220g" />
 </head>
 <body>
   <div class="app-shell">
@@ -19,11 +19,15 @@
         </div>
       </div>
       <div class="header-actions">
-        <input id="staticApiKeyInput" type="password" placeholder="輸入 Gemini API Key" class="header-key-input" />
-        <button id="saveStaticApiKeyBtn" class="btn btn-primary btn-sm" type="button">儲存 Key</button>
-        <button id="changeOwnKeyBtn" class="btn btn-outline btn-sm" type="button">換成我自己的 Key</button>
-        <button id="spotifyConnectBtn" class="btn btn-outline btn-sm" type="button">連結 Spotify</button>
-        <label class="header-toggle"><input id="spotifyResumeToggle" type="checkbox" /> 朗讀後自動續播</label>
+        <div class="header-row">
+          <input id="staticApiKeyInput" type="password" placeholder="輸入 Gemini API Key" class="header-key-input" />
+          <button id="saveStaticApiKeyBtn" class="btn btn-primary btn-sm" type="button">儲存 Key</button>
+        </div>
+        <div class="header-row header-row-secondary">
+          <button id="changeOwnKeyBtn" class="btn btn-outline btn-sm" type="button">換成我自己的 Key</button>
+          <button id="spotifyConnectBtn" class="btn btn-outline btn-sm" type="button">連結 Spotify</button>
+          <label class="header-toggle"><input id="spotifyResumeToggle" type="checkbox" /> 朗讀後自動續播</label>
+        </div>
       </div>
     </header>
 

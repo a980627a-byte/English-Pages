@@ -69,18 +69,27 @@ body {
 
 .header-actions {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.header-row {
+  display: flex;
   gap: 6px;
   align-items: center;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
+  width: 100%;
+  box-sizing: border-box;
 }
-.header-actions::-webkit-scrollbar { display: none; }
-.header-actions .btn { flex: none; white-space: nowrap; }
+.header-actions .btn { white-space: nowrap; }
+.header-row-secondary .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: 0.8rem;
+}
 .header-key-input {
-  flex: 1 1 120px;
-  min-width: 100px;
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 6px 10px;
   font-size: 0.82rem;
 }
@@ -88,7 +97,7 @@ body {
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   flex: none;
   white-space: nowrap;
 }
