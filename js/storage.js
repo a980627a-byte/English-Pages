@@ -471,8 +471,8 @@ window.VocabStore = (() => {
   }
 
 
-  /* 易混淆欄位格式：「adapt (v.) 適應 vs. adopt (v.) 領養、採用」，
-     也可能只有「英文 詞性 中文」或用；分隔。解析失敗回傳空陣列，畫面照舊顯示原文。 */
+  /* 易混淆欄位格式：「adapt (v.) 適應：例句（翻譯） vs. adopt (v.) 領養、採用：例句（翻譯）」，
+     舊格式沒有例句、或用；分隔也能解析。解析失敗回傳空陣列，畫面照舊顯示原文。 */
   function parseConfusable(text) {
     const raw = String(text || "").trim();
     if (!raw) return [];
@@ -482,11 +482,11 @@ window.VocabStore = (() => {
       .map((seg) => seg.trim())
       .filter(Boolean)
       .map((seg) => {
-        const m = seg.match(/^([A-Za-z][A-Za-z'’\-\. ]*?)(?:\s*\(([^)]*)\))?(?:\s+([\u4e00-\u9fff].*))?$/);
+        const m = seg.match(/^([A-Za-z][A-Za-z'’\-\. ]*?)(?:\s*\(([^)]*)\))?(?:\s+([\u4e00-\u9fff][^：:]*))?(?:[：:]\s*(.+))?$/);
         if (!m) return null;
         const term = m[1].trim().replace(/\s+/g, " ");
         if (!term) return null;
-        return { term, pos: (m[2] || "").trim(), meaning: (m[3] || "").trim() };
+        return { term, pos: (m[2] || "").trim(), meaning: (m[3] || "").trim(), example: (m[4] || "").trim() };
       })
       .filter(Boolean);
   }

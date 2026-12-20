@@ -829,7 +829,7 @@ ${jsonTail}`;
 2. 例句分兩個欄位且都附中文翻譯：original_sentence 放照片原文句（有 context_original 才填，格式「原句（翻譯）」，沒有就空字串）；example_sentence 放一句學測常考補充例句（格式「例句（翻譯）」）。不要加「原文：」「補充例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
-5. word_family、confusable_words、synonyms 依「英文 詞性 中文」；collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
+5. word_family、synonyms 依「英文 詞性 中文」；confusable_words 若有形近或易混淆字，依「英文 (詞性) 中文：補充例句（中文翻譯）」列出對比，用 vs. 分隔，每個易混淆字都要附一句補充例句（例如 adapt (v.) 適應：We must adapt to change.（我們必須適應改變。） vs. adopt (v.) 領養、採用：They decided to adopt a dog.（他們決定領養一隻狗。））；沒有易混淆字留空。collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
 請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     let doneCount = 0;
     let failedBatches = 0;
@@ -985,7 +985,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
    - \`secondary_meaning\`：若此字在學測常考「熟詞僻義」（如 address=處理/演講、harbor=心懷、coin=創造新詞），請務必寫出！
    - \`polysemy\`：重要一字多義，單字和片語都要檢查。若此單字或片語在學測程度有多個重要、可能會考的意思，請列出最多 3 個，單字每個標詞性，格式如「n. 書本；v. 預訂」；片語直接列意思，如 call for 列「需要、要求；去接人、領取；號召、呼籲」，take off 列「起飛；脫下；突然走紅」。只有一個意思就留空，不要硬湊，也不要跟 meaning_zh 和 secondary_meaning 重複。
    - \`word_family\`：列出詞性家族，請務必依「英文 詞性 中文」順序（例如 \`vague (adj.) 模糊的 / vaguely (adv.) 模糊地\`）。
-   - \`confusable_words\`：若有形近或易混淆字（如 adapt/adopt/adept），請務必依「英文 詞性 中文」順序列出對比與口訣（例如 \`adapt (v.) 適應 vs. adopt (v.) 領養、採用 vs. adept (adj.) 熟練的\`）。
+   - \`confusable_words\`：若有形近或易混淆字（如 adapt/adopt/adept），請務必依「英文 (詞性) 中文：補充例句（中文翻譯）」格式列出對比與口訣，用 vs. 分隔，每個易混淆字都要附一句補充例句（例如 \`adapt (v.) 適應：We must adapt to change.（我們必須適應改變。） vs. adopt (v.) 領養、採用：They decided to adopt a dog.（他們決定領養一隻狗。） vs. adept (adj.) 熟練的：She is adept at solving problems.（她很擅長解決問題。）\`）。
    - \`collocations\`：列出該單字最常見的大考高頻搭配詞（1–3 組），依「英文搭配詞 中文」順序（例如 \`be exhausted by 因…筋疲力盡 / adapt to 適應\`）。
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
@@ -1103,37 +1103,45 @@ function renderLibrary(cards) {
     .join("");
 }
 
-/* 易混淆對照：左欄本卡，右欄易混淆字（字庫有就帶它的意思/例句） */
+/* 易混淆對照單字卡：正面英文大字，點一下翻面看中文/詞性/補充例句（不顯示原文例句） */
 window.openConfusableCompare = (id) => {
   const card = state.libraryCardsMap.get(id) || VocabStore.getCards().find((c) => Number(c.id) === Number(id));
   if (!card) return;
   const others = VocabStore.confusableOthers(card);
   const all = VocabStore.getCards();
-  const colHtml = (term, pos, meaning, example) => `
-    <div class="confusable-col">
-      <div class="confusable-term">${escapeHtml(term)}</div>
-      ${pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : ""}
-      ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}</div>` : ""}
-      ${example ? `<div class="confusable-example">${escapeHtml(example)}</div>` : ""}
+  const flipHtml = (term, pos, meaning, example) => `
+    <div class="confusable-flip" onclick="this.classList.toggle('flipped')" role="button" aria-label="${escapeHtml(term)} 點一下翻面">
+      <div class="confusable-flip-inner">
+        <div class="confusable-face confusable-front">
+          <div class="confusable-term">${escapeHtml(term)}</div>
+          <div class="confusable-hint">點一下翻面</div>
+        </div>
+        <div class="confusable-face confusable-back">
+          ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}${pos ? ` <span class="confusable-pos">${escapeHtml(pos)}</span>` : ""}</div>` : (pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : "")}
+          ${example ? `<div class="confusable-example">${escapeHtml(example)}</div>` : ""}
+        </div>
+      </div>
     </div>`;
   const rightCols = others.length
     ? others.map((e) => {
         const found = all.find((c) => String(c.term || "").trim().toLowerCase() === e.term.toLowerCase());
-        return colHtml(
+        return flipHtml(
           e.term,
           e.pos || (found ? found.pos : ""),
           (found && found.meaning_zh) || e.meaning,
-          found ? found.example_sentence || found.original_sentence || found.context_sentence || "" : ""
+          e.example || (found ? found.example_sentence || found.context_sentence || "" : "")
         );
       }).join("")
-    : colHtml("—", "", "", "");
+    : flipHtml("—", "", "", "");
+  const diff = [card, ...others.map((e) => ({ term: e.term, meaning_zh: e.meaning }))]
+    .map((x) => `${x.term}${x.meaning_zh ? ` ${x.meaning_zh}` : ""}`).join(" vs. ");
   $("modalTitle").textContent = `易混淆對照：${card.term}`;
   $("modalBody").innerHTML = `
     <div class="confusable-grid">
-      ${colHtml(card.term, card.pos, card.meaning_zh, card.example_sentence || card.original_sentence || card.context_sentence || "")}
+      ${flipHtml(card.term, card.pos, card.meaning_zh, card.example_sentence || card.context_sentence || "")}
       ${rightCols}
     </div>
-    <div class="confusable-diff">${escapeHtml(card.confusable_words)}</div>`;
+    <div class="confusable-diff">${escapeHtml(diff)}</div>`;
   $("imageModal").classList.remove("hidden");
 };
 
