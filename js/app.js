@@ -1518,11 +1518,19 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   const idInput = document.getElementById("spotifyClientIdInput");
   if (idInput) idInput.value = localStorage.getItem("spotify_client_id") || "";
+  const savedNote = document.getElementById("spotifyIdSaved");
+  if (idInput?.value) savedNote?.classList.remove("hidden");
   idInput?.addEventListener("input", () => {
     const v = (idInput.value || "").trim();
-    if (v.length < 20) return;
+    if (v.length < 20) { savedNote?.classList.add("hidden"); return; }
     localStorage.setItem("spotify_client_id", v);
-    showToast("Client ID 已儲存，點「連結 Spotify」授權");
+    savedNote?.classList.remove("hidden");
+  });
+  document.getElementById("spotifyGuideConnectBtn")?.addEventListener("click", () => {
+    const v = (idInput?.value || "").trim();
+    if (v.length >= 20) localStorage.setItem("spotify_client_id", v);
+    if (!SpotifyResume.clientId()) { showToast("先把 Client ID 貼在上面"); return; }
+    SpotifyResume.connect();
   });
   btn.addEventListener("click", () => {
     if (SpotifyResume.connected()) return;
