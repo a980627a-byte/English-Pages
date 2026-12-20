@@ -842,4 +842,3 @@ select {
 .confusable-pos { color: var(--ink-muted); font-size: 0.88rem; }
 .confusable-meaning { font-size: 1.1rem; font-weight: 700; color: var(--navy); margin: 6px 0; }
 .confusable-example { color: var(--ink-muted); font-size: 0.85rem; line-height: 1.45; overflow-wrap: anywhere; }
-.confusable-diff { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 0.92rem; font-weight: 700; }

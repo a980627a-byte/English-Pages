@@ -296,11 +296,11 @@ function renderConfusableStage() {
       <div class="confusable-flip-inner">
         <div class="confusable-face confusable-front">
           <div class="confusable-term" style="font-size:${termSize}">${escapeHtml(term)}</div>
-          <div class="confusable-hint">點一下翻面</div>
+          ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}${pos ? ` <span class="confusable-pos">${escapeHtml(pos)}</span>` : ""}</div>` : (pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : "")}
+          <div class="confusable-hint">點一下翻面看例句</div>
         </div>
         <div class="confusable-face confusable-back">
-          ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}${pos ? ` <span class="confusable-pos">${escapeHtml(pos)}</span>` : ""}</div>` : (pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : "")}
-          ${example ? `<div class="confusable-example"><strong>例句：</strong>${escapeHtml(example)}</div>` : ""}
+          ${example ? `<div class="confusable-example"><strong>例句：</strong>${escapeHtml(example)}</div>` : `<div class="confusable-example">沒有例句</div>`}
         </div>
       </div>
     </div>`;
@@ -316,19 +316,6 @@ function renderConfusableStage() {
         );
       }).join("")
     : flipHtml("—", "", "", "");
-  const diffEntries = [
-    { term: card.term, pos: card.pos, meaning: card.meaning_zh },
-    ...others.map((e) => {
-      const found = all.find((c) => String(c.term || "").trim().toLowerCase() === e.term.toLowerCase());
-      return { term: e.term, pos: e.pos || (found ? found.pos : ""), meaning: (found && found.meaning_zh) || e.meaning };
-    }),
-  ];
-  const diff = diffEntries
-    .map((x) => {
-      const pos = String(x.pos || "").trim();
-      const posText = pos ? ` (${pos.replace(/^\(|\)$/g, "")})` : "";
-      return `${x.term}${posText}${x.meaning ? ` ${x.meaning}` : ""}`;
-    }).join(" vs. ");
   stage.innerHTML = `
     <div class="card review-card" id="confusableCard">
       <div class="review-meta-row">
@@ -339,7 +326,6 @@ function renderConfusableStage() {
         ${flipHtml(card.term, card.pos, card.meaning_zh, card.example_sentence || card.context_sentence || "")}
         ${rightCols}
       </div>
-      <div class="confusable-diff">${escapeHtml(diff)}</div>
     </div>
     <div class="swipe-nav">
       <button class="btn btn-outline" type="button" onclick="confusableMove(-1)">← 上一組</button>
