@@ -1067,15 +1067,23 @@ function mergeBackfill(card, gen) {
     const tr = String(gen.example_translation).trim().replace(/^[（(]|[）)]$/g, "");
     patch.example_sentence = `${exampleOf(card)}（${tr}）`;
   }
-  if (needs.includes("confusable_examples") && Array.isArray(gen.confusable_examples)) {
-    const byTerm = new Map(gen.confusable_examples.map((e) => [String(e.term || "").trim().toLowerCase(), String(e.example || "").trim()]));
+  if (needs.includes("confusable_examples") && gen.confusable_examples) {
+    const list = Array.isArray(gen.confusable_examples) ? gen.confusable_examples
+      : Object.entries(gen.confusable_examples).map(([term, example]) => ({ term, example }));
+    const byTerm = new Map(list.map((e) => [String(e.term || "").trim().toLowerCase(), String(e.example || e.example_sentence || "").trim()]));
     const entries = VocabStore.parseConfusable(card.confusable_words);
+    const missing = entries.filter((e) => !e.example);
+    // Preserve original text segment by segment; only append the new example.
+    const segments = String(card.confusable_words || "").split(/\s+vs\.?\s+|；|;/i);
     let changed = false;
-    const rebuilt = entries.map((e) => {
-      const head = `${e.term}${e.pos ? ` (${e.pos})` : ""}${e.meaning ? ` ${e.meaning}` : ""}`;
-      const ex = e.example || byTerm.get(e.term.toLowerCase()) || "";
-      if (!e.example && ex) changed = true;
-      return ex ? `${head}：${ex}` : head;
+    const rebuilt = segments.map((seg) => {
+      const parsed = VocabStore.parseConfusable(seg)[0];
+      if (!parsed || parsed.example) return seg.trim();
+      const ex = byTerm.get(parsed.term.toLowerCase())
+        || (missing.length === 1 && list.length === 1 ? String(list[0].example || "").trim() : "");
+      if (!ex) return seg.trim();
+      changed = true;
+      return `${seg.trim()}：${ex}`;
     }).join(" vs. ");
     if (changed) patch.confusable_words = rebuilt;
   }
@@ -1091,13 +1099,13 @@ async function runBackfill() {
   const status = $("backfillStatus");
   if (!targets.length) { if (status) status.textContent = "全部卡片都完整，不用補。"; showToast("全部卡片都完整，不用補"); return; }
   const batches = [];
-  for (let i = 0; i < targets.length; i += 8) batches.push(targets.slice(i, i + 8));
+  for (let i = 0; i < targets.length; i += 4) batches.push(targets.slice(i, i + 4));
   if (!confirm(`有 ${targets.length} 張卡缺內容，將用你的 Gemini API Key 補齊（約 ${batches.length} 次請求）。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
   backfillRunning = true;
   const btn = $("backfillBtn");
   if (btn) btn.disabled = true;
   const progress = startAiProgress("backfillProgress", Math.max(15, batches.length * 12), [[0, "補齊舊卡中"]]);
-  let doneCards = 0, filledCards = 0, failedCards = 0;
+  let doneCards = 0, filledCards = 0, failedCards = 0, lastFailReason = "";
   const setStatus = () => { if (status) status.textContent = `補齊中 ${doneCards}/${targets.length} 張…`; };
   setStatus();
   try {
@@ -1118,13 +1126,14 @@ async function runBackfill() {
       for (let attempt = 0; attempt < 2 && !items; attempt++) {
         try {
           const data = await callGeminiJson(apiKey, [{ text: prompt }]);
-          items = Array.isArray(data.items) ? data.items : [];
+          items = Array.isArray(data) ? data : (data.items || data.cards || data.results || []); if (!Array.isArray(items)) items = [];
         } catch (err) {
           lastErr = err;
           if (attempt === 0) await sleepMs(isRateLimitErr(err) ? 20000 : 4000);
         }
       }
-      if (!items) {
+      if (!items || !items.length) {
+        lastFailReason = lastErr ? lastErr.message : "AI 沒有回傳內容";
         failedCards += batch.length;
         doneCards += batch.length;
         setStatus();
@@ -1132,17 +1141,17 @@ async function runBackfill() {
       }
       const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
       for (const card of batch) {
-        const gen = byTerm.get(String(card.term || "").trim().toLowerCase());
+        const gen = byTerm.get(String(card.term || "").trim().toLowerCase()) || (items.length === batch.length ? items[batch.indexOf(card)] : null);
         const patch = gen ? mergeBackfill(card, gen) : {};
         const r = Object.keys(patch).length ? VocabStore.applyBackfill(card.id, patch) : { updated: false };
-        if (r.updated) filledCards++; else failedCards++;
+        if (r.updated) filledCards++; else { failedCards++; if (!gen) lastFailReason = "AI 回傳對不上單字"; else if (!Object.keys(patch).length) lastFailReason = "AI 沒生成缺的欄位"; }
         doneCards++;
       }
       setStatus();
       if (b < batches.length - 1) await sleepMs(4000);
     }
     progress.done();
-    if (status) status.textContent = `補齊完成：補了 ${filledCards} 張${failedCards ? `、失敗 ${failedCards} 張（可再按一次補齊舊卡重試）` : ""}。`;
+    if (status) status.textContent = `補齊完成：補了 ${filledCards} 張${failedCards ? `、失敗 ${failedCards} 張${lastFailReason ? `（${lastFailReason}）` : ""}（可再按一次補齊舊卡重試）` : ""}。`;
     showToast(`補齊完成：補了 ${filledCards} 張${failedCards ? `、失敗 ${failedCards} 張` : ""}`);
     loadLibrary();
   } catch (err) {

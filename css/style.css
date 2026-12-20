@@ -857,3 +857,7 @@ select {
 .apikey-guide-btn { display: block; text-align: center; text-decoration: none; width: 100%; box-sizing: border-box; margin-bottom: 14px; }
 #apiKeyGuideInput { width: 100%; box-sizing: border-box; padding: 13px; font-size: 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-tint); }
 .apikey-guide-note { color: var(--ink-muted); font-size: 0.85rem; margin: 8px 0 0; }
+
+/* Library filter chips: tidy two rows */
+.chip-group { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.chip-group .filter-chip { width: 100%; box-sizing: border-box; text-align: center; padding-left: 4px; padding-right: 4px; white-space: nowrap; }

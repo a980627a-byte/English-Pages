@@ -527,7 +527,7 @@ window.VocabStore = (() => {
       if (key === "confusable_words") {
         const oldTerms = parseConfusable(cur).map((e) => e.term.toLowerCase());
         const newTerms = parseConfusable(v).map((e) => e.term.toLowerCase());
-        if (oldTerms.length && oldTerms.every((t) => newTerms.includes(t)) && v.length > cur.length) {
+        if (oldTerms.length && oldTerms.every((t) => newTerms.includes(t)) && v !== cur) {
           card[key] = v; fields.push(key);
         }
       }

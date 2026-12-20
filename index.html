@@ -52,7 +52,10 @@
       <label class="btn btn-outline btn-sm" style="cursor:pointer;">匯入備份
         <input id="importBackupInput" type="file" accept=".json,application/json" hidden />
       </label>
+      <button id="backfillBtn" class="btn btn-outline btn-sm" type="button">補齊舊卡</button>
+      <span id="backfillStatus" class="hint" style="margin:0;align-self:center;"></span>
     </div>
+    <div id="backfillProgress" class="ai-progress hidden no-print" aria-live="polite" style="margin:8px 2px 0;"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
 
     <nav class="nav-tabs no-print" aria-label="主要功能">
       <button class="nav-btn active" data-tab="capture" type="button">拍照訂正</button>
@@ -150,11 +153,6 @@
             <button id="manualWordAddBtn" class="btn btn-primary" type="button">加入</button>
           </div>
             <div id="libraryGenProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
-          <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
-            <button id="backfillBtn" class="btn btn-outline" type="button">補齊舊卡</button>
-            <span id="backfillStatus" class="hint" style="margin:0;"></span>
-          </div>
-          <div id="backfillProgress" class="ai-progress hidden" aria-live="polite"><div class="ai-progress-bar"><i></i></div><div class="ai-progress-label"></div></div>
           <input id="searchInput" type="search" placeholder="搜尋單字、中文意思、熟詞僻義、易混淆字或例句..." />
           <div class="library-filters">
             <div class="chip-group">
