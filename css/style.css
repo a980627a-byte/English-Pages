@@ -543,6 +543,21 @@ select {
   text-align: left;
 }
 
+/* 熟悉度答案是獨立一頁：翻面後直接看到答案，不用滑過單字和虛線 */
+.answer-box.answer-page {
+  margin-top: 14px;
+  padding-top: 0;
+  border-top: none;
+}
+
+.answer-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
 .meaning-zh {
   font-size: 1.2rem;
   font-weight: 700;

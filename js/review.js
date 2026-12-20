@@ -180,16 +180,20 @@ function renderReviewStage() {
         </div>
       </div>
 
+      ${
+        !state.isRevealed
+          ? `
       <div class="flashcard-front">
         <h2 class="term-title">${escapeHtml(card.term)}${card.pos ? ` <span class="fam-pos">${escapeHtml(card.pos)}</span>` : ""}</h2>
         <div class="term-sub">${escapeHtml(card.phonetic || "")}</div>
       </div>
-
-      ${
-        !state.isRevealed
-          ? `<div class="hint" style="text-align:center;margin-top:16px;">點擊字卡任意處或按空白鍵翻轉查看解答</div>`
+      <div class="hint" style="text-align:center;margin-top:16px;">點擊字卡任意處或按空白鍵翻面看答案</div>`
           : `
-        <div class="answer-box">
+        <div class="answer-box answer-page">
+          <div class="answer-page-head">
+            <button class="btn btn-sm btn-outline" type="button" onclick="flipFamiliarityCard(); this.blur();">← 回單字</button>
+            <span class="hint">點卡片任意處也可翻回去</span>
+          </div>
           <p class="meaning-zh">${escapeHtml(card.term)}${card.pos ? ` (<span class="fam-pos">${escapeHtml(card.pos)}</span>)` : ""} — ${escapeHtml(card.meaning_zh)}</p>
           ${card.secondary_meaning ? `<div class="detail-block mark-yellow"><strong>熟詞僻義：</strong>${escapeHtml(card.secondary_meaning)}</div>` : ""}
           ${card.polysemy ? `<div class="detail-block"><strong>一字多義：</strong>${escapeHtml(card.polysemy)}</div>` : ""}
@@ -531,15 +535,30 @@ window.speakCardEssay = () => {
   }
 };
 
+/* 熟悉度翻面像換一頁：答案頁和單字頁分開顯示，翻面後回到卡片最上面，不用自己滑 */
+function scrollReviewCardTop() {
+  requestAnimationFrame(() => {
+    const el = document.querySelector("#reviewStage .review-card");
+    if (el) el.scrollIntoView({ block: "start" });
+  });
+}
+
+window.flipFamiliarityCard = () => {
+  state.isRevealed = !state.isRevealed;
+  renderReviewStage();
+  scrollReviewCardTop();
+};
+
 window.revealAnswer = () => {
+  if (state.isRevealed) return;
   state.isRevealed = true;
   renderReviewStage();
+  scrollReviewCardTop();
 };
 
 window.handleCardClick = (e) => {
   if (e.target.closest("button, a, input, select, textarea")) return;
-  state.isRevealed = !state.isRevealed;
-  renderReviewStage();
+  window.flipFamiliarityCard();
 };
 
 window.submitCardRating = async (rating) => {
@@ -553,6 +572,7 @@ window.submitCardRating = async (rating) => {
   state.currentIndex += 1;
   state.isRevealed = false;
   renderReviewStage();
+  scrollReviewCardTop();
 };
 
 window.openCurrentNoteModal = async () => {
@@ -597,9 +617,10 @@ function setupKeyboardShortcuts() {
       }
       return;
     }
-    if (e.code === "Space" && !state.isRevealed && state.cards[state.currentIndex]) {
+    if (e.code === "Space" && state.cards[state.currentIndex]) {
+      if (e.target.closest && e.target.closest("button, a")) return;
       e.preventDefault();
-      window.revealAnswer();
+      window.flipFamiliarityCard();
       return;
     }
     if (state.isRevealed && ["1", "2", "3", "4"].includes(e.key)) {
