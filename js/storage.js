@@ -477,13 +477,18 @@ window.VocabStore = (() => {
     const raw = String(text || "").trim();
     if (!raw) return [];
     return raw
-      .split(/\s+vs\.?\s+/i)
+      .split(/\s*vs\.?\s*/i)
       .flatMap((seg) => seg.split(/[；;]/))
       .map((seg) => seg.trim())
       .filter(Boolean)
       .map((seg) => {
-        const m = seg.match(/^([A-Za-z][A-Za-z'’\-\. ]*?)(?:\s*\(([^)]*)\))?(?:\s+([\u4e00-\u9fff][^：:]*))?(?:[：:]\s*(.+))?$/);
-        if (!m) return null;
+        let m = seg.match(/^([A-Za-z][A-Za-z'’\-\. ]*?)(?:\s*\(([^)]*)\))?(?:\s+([\u4e00-\u9fff][^：:]*))?(?:[：:]\s*(.+))?$/);
+        if (!m) {
+          /* 段落不是英文開頭（如中文說明在前）：抓段中第一個英文詞組 */
+          const f = seg.match(/([A-Za-z][A-Za-z'’\-]*(?:\s+[A-Za-z][A-Za-z'’\-]*)*)\s*(?:\(([^)]*)\))?\s*([\u4e00-\u9fff][^：:]*)?(?:[：:]\s*(.+))?$/);
+          if (!f) return null;
+          m = f;
+        }
         const term = m[1].trim().replace(/\s+/g, " ");
         if (!term) return null;
         return { term, pos: (m[2] || "").trim(), meaning: (m[3] || "").trim(), example: (m[4] || "").trim() };

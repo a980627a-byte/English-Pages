@@ -132,7 +132,7 @@ async function loadReviewCards() {
   }
 
   state.cards = cards;
-  state.confusableCards = cards.filter((c) => String(c.confusable_words || "").trim());
+  state.confusableCards = cards.filter((c) => VocabStore.confusableOthers(c).length > 0);
   state.confusableIndex = 0;
   lastAutoSpokenSwipeKey = "";
   lastCountedSwipeKey = "";
