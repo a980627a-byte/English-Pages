@@ -1597,24 +1597,27 @@ initApiKeyGuide();
 
 /* 第一次使用介紹：和更新提醒分開。
    全新使用者（沒卡片、沒 Key、沒看過介紹）先看介紹，關閉後才跳 API Key 教學；
-   舊使用者（有卡片或 Key）不跳介紹，只記為已看過。介紹只跳這一次，首頁不放重看按鈕。 */
+   舊使用者（有卡片或 Key）不跳介紹，只記為已看過。新使用者自動跳一次；首頁「使用介紹」按鈕所有人都能隨時打開。 */
 function initFirstIntro() {
   const modal = $("firstIntro");
   if (!modal || modal.dataset.bound) return;
   modal.dataset.bound = "1";
   const okBtn = $("firstIntroOk");
-  const openIntro = () => {
-    if (okBtn) okBtn.textContent = "開始設定 API Key";
+  let manualOpen = false;
+  const openIntro = (manual = false) => {
+    manualOpen = manual;
+    if (okBtn) okBtn.textContent = manual ? "知道了" : "開始設定 API Key";
     modal.classList.remove("hidden");
     modal.querySelector(".first-intro-card")?.scrollTo(0, 0);
   };
   const closeIntro = () => {
     modal.classList.add("hidden");
     localStorage.setItem("gsat_first_intro_seen", "1");
-    if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+    if (!manualOpen && !(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
       $("apiKeyGuide")?.classList.remove("hidden");
     }
   };
+  $("introBtn")?.addEventListener("click", () => openIntro(true));
   okBtn?.addEventListener("click", closeIntro);
   $("firstIntroClose")?.addEventListener("click", closeIntro);
 
@@ -1727,6 +1730,15 @@ const CHANGELOG = [
       "複習頁上方的「重新整理」改成「重新一輪」，按下去會把目前模式重新隨機排一輪。",
     ],
     note: "注意：三個模式各算一輪，進度分開記。更新後請滑掉重開一次。",
+  },
+  {
+    version: 12,
+    date: "2026-12-21",
+    items: [
+      "首頁「補齊舊卡」旁邊新增「使用介紹」按鈕，所有人都能隨時點開看網站怎麼用。",
+      "第一次進來的人還是會先自動看到使用介紹，看完才會跳 API Key 教學。",
+    ],
+    note: "注意：更新後請滑掉重開一次，才會看到新按鈕。",
   },
 ];
 
