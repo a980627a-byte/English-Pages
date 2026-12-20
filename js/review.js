@@ -15,6 +15,11 @@ const state = {
   markedRatings: {},
   confusableCards: [],
   confusableIndex: 0,
+  decks: {
+    swipe: { cards: [], index: 0 },
+    familiarity: { cards: [], index: 0 },
+  },
+  roundKeys: {},
 };
 
 function escapeHtml(str) {
@@ -119,24 +124,125 @@ async function loadTags() {
   select.value = current;
 }
 
+/* 一輪邏輯：每個模式（依篩選組合分開）存一輪隨機順序和刷到哪，
+   出去再進來接著刷；新卡隨機插進還沒刷的部分，刪掉的卡自動移除；
+   整輪刷完顯示完成，按「開始新一輪」才重新隨機排。 */
+const ROUND_STORAGE_KEY = "gsat_review_rounds_v1";
+function loadStoredRounds() {
+  try { return JSON.parse(localStorage.getItem(ROUND_STORAGE_KEY) || "{}") || {}; } catch { return {}; }
+}
+function saveStoredRounds(rounds) {
+  try { localStorage.setItem(ROUND_STORAGE_KEY, JSON.stringify(rounds)); } catch {}
+}
+function shuffleArray(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function currentFilterKey() {
+  return [$("reviewSourceFilter").value, $("reviewTagFilter").value, $("reviewFamiliarityFilter").value].join("|");
+}
+function reconcileRound(mode, eligibleCards) {
+  const key = `${mode}|${currentFilterKey()}`;
+  state.roundKeys[mode] = key;
+  const byId = new Map(eligibleCards.map((c) => [String(c.id), c]));
+  const rounds = loadStoredRounds();
+  const stored = rounds[key];
+  let order;
+  let index;
+  if (!stored || !Array.isArray(stored.order)) {
+    order = shuffleArray(eligibleCards.map((c) => String(c.id)));
+    index = 0;
+  } else {
+    index = Math.max(0, Number(stored.index) || 0);
+    const removedBefore = stored.order.slice(0, index).filter((id) => !byId.has(String(id))).length;
+    order = stored.order.map(String).filter((id) => byId.has(id));
+    index = Math.min(Math.max(0, index - removedBefore), order.length);
+    const known = new Set(order);
+    const newIds = shuffleArray(eligibleCards.map((c) => String(c.id)).filter((id) => !known.has(id)));
+    for (const id of newIds) {
+      const pos = index + Math.floor(Math.random() * (order.length - index + 1));
+      order.splice(pos, 0, id);
+    }
+  }
+  rounds[key] = { order, index };
+  saveStoredRounds(rounds);
+  return { cards: order.map((id) => byId.get(id)), index };
+}
+function persistRound(mode, cards, index) {
+  const key = state.roundKeys[mode];
+  if (!key) return;
+  const rounds = loadStoredRounds();
+  rounds[key] = { order: cards.map((c) => String(c.id)), index };
+  saveStoredRounds(rounds);
+}
+function syncActiveDeck() {
+  if (state.mode === "swipe" || state.mode === "familiarity") {
+    state.decks[state.mode].index = state.currentIndex;
+    persistRound(state.mode, state.decks[state.mode].cards, state.currentIndex);
+  } else if (state.mode === "confusable") {
+    persistRound("confusable", state.confusableCards, state.confusableIndex);
+  }
+}
+function applyActiveDeck() {
+  if (state.mode === "swipe" || state.mode === "familiarity") {
+    state.cards = state.decks[state.mode].cards;
+    state.currentIndex = state.decks[state.mode].index;
+  }
+}
+function roundProgressText(index, total) {
+  return `這一輪 ${Math.min(index + 1, total)}／${total}`;
+}
+function roundCompleteHtml(total, mode) {
+  return `
+      <div class="card review-card empty-state">
+        <p>這一輪刷完了（${total}／${total}）</p>
+        <span>這一輪每張都刷到了。按下面開始新一輪，會重新隨機排順序。</span>
+        <div style="margin-top:14px;">
+          <button class="btn btn-primary btn-sm" type="button" onclick="startNewRound('${mode}')">開始新一輪</button>
+        </div>
+      </div>`;
+}
+window.startNewRound = async (mode) => {
+  const source = $("reviewSourceFilter").value;
+  const tag = $("reviewTagFilter").value;
+  const famFilter = $("reviewFamiliarityFilter").value;
+  const data = VocabStore.queryCards({ source_tag: tag, familiarity: famFilter, filter_mode: source });
+  let eligible = [...(data.cards || [])];
+  if (mode === "confusable") eligible = eligible.filter((c) => VocabStore.confusableOthers(c).length > 0);
+  const cards = shuffleArray(eligible);
+  if (mode === "confusable") {
+    state.confusableCards = cards;
+    state.confusableIndex = 0;
+  } else {
+    state.decks[mode] = { cards, index: 0 };
+    if (state.mode === mode) applyActiveDeck();
+  }
+  persistRound(mode, cards, 0);
+  lastAutoSpokenSwipeKey = "";
+  lastCountedSwipeKey = "";
+  state.isRevealed = false;
+  renderReviewStage();
+};
+
 async function loadReviewCards() {
   const source = $("reviewSourceFilter").value;
   const tag = $("reviewTagFilter").value;
   const famFilter = $("reviewFamiliarityFilter").value;
   const data = VocabStore.queryCards({ source_tag: tag, familiarity: famFilter, filter_mode: source });
-  let cards = [...(data.cards || [])];
+  const cards = [...(data.cards || [])];
 
-  for (let i = cards.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [cards[i], cards[j]] = [cards[j], cards[i]];
-  }
-
-  state.cards = cards;
-  state.confusableCards = cards.filter((c) => VocabStore.confusableOthers(c).length > 0);
-  state.confusableIndex = 0;
+  state.decks.swipe = reconcileRound("swipe", cards);
+  state.decks.familiarity = reconcileRound("familiarity", cards);
+  const confusable = reconcileRound("confusable", cards.filter((c) => VocabStore.confusableOthers(c).length > 0));
+  state.confusableCards = confusable.cards;
+  state.confusableIndex = confusable.index;
   lastAutoSpokenSwipeKey = "";
   lastCountedSwipeKey = "";
-  state.currentIndex = 0;
+  applyActiveDeck();
   state.isRevealed = false;
   renderReviewStage();
 }
@@ -145,15 +251,16 @@ function renderReviewStage() {
   if (state.mode === "swipe") { renderSwipeStage(); return; }
   if (state.mode === "confusable") { renderConfusableStage(); return; }
   const stage = $("reviewStage");
-  if (!state.cards.length || state.currentIndex >= state.cards.length) {
+  if (!state.cards.length) {
     stage.innerHTML = `
       <div class="card review-card empty-state">
-        <p>${state.cards.length === 0 ? "目前沒有符合條件的單字" : "本輪單字已全部瀏覽完畢"}</p>
+        <p>目前沒有符合條件的單字</p>
         <span>可調整上方篩選條件，或點擊「重新整理」再複習一次。</span>
-        <div style="margin-top:14px;">
-          <button class="btn btn-primary btn-sm" type="button" onclick="restartReview()">重新開始本輪</button>
-        </div>
       </div>`;
+    return;
+  }
+  if (state.currentIndex >= state.cards.length) {
+    stage.innerHTML = roundCompleteHtml(state.cards.length, "familiarity");
     return;
   }
 
@@ -168,7 +275,7 @@ function renderReviewStage() {
     <div class="card review-card" style="cursor:pointer;" onclick="handleCardClick(event)">
       <div class="review-meta-row">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <span class="stamp stamp-basic">${state.currentIndex + 1} / ${state.cards.length}</span>
+          <span class="stamp stamp-basic">${roundProgressText(state.currentIndex, state.cards.length)}</span>
           ${familiarityBadge}
           ${strategyStampHtml(card.ceec_level, card.study_strategy, card.ceec_level_source)}
           ${card.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
@@ -282,7 +389,10 @@ function renderConfusableStage() {
       </div>`;
     return;
   }
-  if (state.confusableIndex >= deck.length) state.confusableIndex = 0;
+  if (state.confusableIndex >= deck.length) {
+    stage.innerHTML = roundCompleteHtml(deck.length, "confusable");
+    return;
+  }
   const card = deck[state.confusableIndex];
   const others = VocabStore.confusableOthers(card);
   const all = VocabStore.getCards();
@@ -341,7 +451,7 @@ function renderConfusableStage() {
   stage.innerHTML = `
     <div class="card review-card" id="confusableCard">
       <div class="review-meta-row">
-        <span class="stamp stamp-basic">${state.confusableIndex + 1} / ${deck.length}</span>
+        <span class="stamp stamp-basic">${roundProgressText(state.confusableIndex, deck.length)}</span>
         <span class="hint">點卡片翻面，左右滑換組</span>
       </div>
       <div class="confusable-grid">
@@ -351,7 +461,7 @@ function renderConfusableStage() {
     </div>
     <div class="swipe-nav">
       <button class="btn btn-outline" type="button" onclick="confusableMove(-1)">← 上一組</button>
-      <span class="hint">${state.confusableIndex + 1} / ${deck.length}</span>
+      <span class="hint">${roundProgressText(state.confusableIndex, deck.length)}</span>
       <button class="btn btn-primary" type="button" onclick="confusableMove(1)">下一組 →</button>
     </div>`;
   const el = $("confusableCard");
@@ -372,7 +482,12 @@ let confusableSuppressClickUntil = 0;
 window.confusableMove = (dir) => {
   const deck = state.confusableCards;
   if (!deck.length) return;
-  state.confusableIndex = (state.confusableIndex + dir + deck.length) % deck.length;
+  if (dir > 0) {
+    state.confusableIndex = Math.min(state.confusableIndex + 1, deck.length);
+  } else {
+    state.confusableIndex = state.confusableIndex >= deck.length ? deck.length - 1 : (state.confusableIndex - 1 + deck.length) % deck.length;
+  }
+  persistRound("confusable", deck, state.confusableIndex);
   renderReviewStage();
 };
 
@@ -397,14 +512,17 @@ function renderSwipeStage() {
       </div>`;
     return;
   }
-  if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
+  if (state.currentIndex >= state.cards.length) {
+    stage.innerHTML = roundCompleteHtml(state.cards.length, "swipe");
+    return;
+  }
   const card = state.cards[state.currentIndex];
   const swipeTermLen = String(card.term || "").length;
   const swipeTermSize = swipeTermLen <= 8 ? "2.6rem" : swipeTermLen <= 10 ? "2.2rem" : swipeTermLen <= 12 ? "1.9rem" : swipeTermLen <= 14 ? "1.65rem" : swipeTermLen <= 17 ? "1.4rem" : swipeTermLen <= 21 ? "1.2rem" : "1rem";
   stage.innerHTML = `
     <div class="card review-card swipe-card" id="swipeCard">
       <div class="review-meta-row">
-        <span class="stamp stamp-basic">${state.currentIndex + 1} / ${state.cards.length}</span>
+        <span class="stamp stamp-basic">${roundProgressText(state.currentIndex, state.cards.length)}</span>
         <button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button>
       </div>
       ${!state.isRevealed ? `
@@ -424,7 +542,7 @@ function renderSwipeStage() {
     </div>
     <div class="swipe-nav">
       <button class="btn btn-outline" type="button" onclick="swipeMove(-1)">← 上一張</button>
-      <span class="hint">${state.currentIndex + 1} / ${state.cards.length}</span>
+      <span class="hint">${roundProgressText(state.currentIndex, state.cards.length)}</span>
       <button class="btn btn-primary" type="button" onclick="swipeMove(1)">下一張 →</button>
     </div>`;
   const el = $("swipeCard");
@@ -463,29 +581,30 @@ function countSwipeAppearance(card) {
 window.swipeMove = (dir) => {
   if (!state.cards.length) return;
   lastCountedSwipeKey = "";
-  state.currentIndex = (state.currentIndex + dir + state.cards.length) % state.cards.length;
+  if (dir > 0) {
+    state.currentIndex = Math.min(state.currentIndex + 1, state.cards.length);
+  } else {
+    state.currentIndex = state.currentIndex >= state.cards.length ? state.cards.length - 1 : (state.currentIndex - 1 + state.cards.length) % state.cards.length;
+  }
+  state.decks.swipe.index = state.currentIndex;
+  persistRound("swipe", state.cards, state.currentIndex);
   state.isRevealed = false;
   renderReviewStage();
 };
 
 window.setReviewMode = (mode) => {
+  syncActiveDeck();
   state.mode = mode;
   if (mode === "swipe") { lastAutoSpokenSwipeKey = ""; lastCountedSwipeKey = ""; }
   state.isRevealed = false;
-  if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
+  applyActiveDeck();
   $("modeSwipeBtn").classList.toggle("active", mode === "swipe");
   $("modeFamiliarityBtn").classList.toggle("active", mode === "familiarity");
   $("modeConfusableBtn").classList.toggle("active", mode === "confusable");
   renderReviewStage();
 };
 
-window.restartReview = () => {
-  lastAutoSpokenSwipeKey = "";
-  lastCountedSwipeKey = "";
-  state.currentIndex = 0;
-  state.isRevealed = false;
-  renderReviewStage();
-};
+window.restartReview = () => window.startNewRound(state.mode);
 
 window.speakCardTerm = () => {
   const card = state.cards[state.currentIndex];
@@ -570,6 +689,8 @@ window.submitCardRating = async (rating) => {
   card.last_reviewed_at = new Date().toISOString();
   showToast(`已標記「${FAMILIARITY_LABELS[rating]}」`);
   state.currentIndex += 1;
+  state.decks.familiarity.index = state.currentIndex;
+  persistRound("familiarity", state.cards, state.currentIndex);
   state.isRevealed = false;
   renderReviewStage();
   scrollReviewCardTop();
