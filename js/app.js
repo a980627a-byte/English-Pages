@@ -1271,8 +1271,21 @@ async function loadLibrary() {
     familiarity: famFilter,
   });
   updateStatsUI(data.stats);
-  const cards = data.cards || [];
-  renderLibrary(cards);
+  let cards = data.cards || [];
+  const kind = $("libraryKindFilter") ? $("libraryKindFilter").value : "all";
+  if (kind === "word") cards = cards.filter((c) => !VocabStore.isPhraseCard(c));
+  if (kind === "phrase") cards = cards.filter((c) => VocabStore.isPhraseCard(c));
+  const dupGroups = VocabStore.duplicateGroups();
+  const dupById = new Map();
+  dupGroups.forEach((g) => g.cards.forEach((c) => dupById.set(Number(c.id), g)));
+  if (state.libraryFilter === "duplicate") cards = cards.filter((c) => dupById.has(Number(c.id)));
+  const sort = $("librarySort") ? $("librarySort").value : "default";
+  if (sort === "az" || sort === "za") {
+    cards = cards.slice().sort((a, b) => String(a.term).localeCompare(String(b.term), "en", { sensitivity: "base" }) * (sort === "az" ? 1 : -1));
+  } else if (state.libraryFilter === "duplicate") {
+    cards = cards.slice().sort((a, b) => VocabStore.duplicateKey(a).localeCompare(VocabStore.duplicateKey(b)));
+  }
+  renderLibrary(cards, dupById);
 }
 
 function activityLineHtml(c) {
@@ -1281,7 +1294,7 @@ function activityLineHtml(c) {
   return `<div style="font-size:0.84rem;color:var(--ink-muted);">刷 ${Number(c.swipe_count || 0)}・熟悉 ${Number(c.familiarity_count || 0)}・測驗 對${Number(c.quiz_correct || 0)}錯${Number(c.quiz_wrong || 0)}${last ? `・最後 ${escapeHtml(last)}` : ""}</div>`;
 }
 
-function renderLibrary(cards) {
+function renderLibrary(cards, dupById = new Map()) {
   state.libraryCardsMap.clear();
   cards.forEach((c) => state.libraryCardsMap.set(c.id, c));
   const list = $("libraryList");
@@ -1301,6 +1314,7 @@ function renderLibrary(cards) {
           ${c.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${c.encounter_count} 次</span>` : `<span class="stamp stamp-neutral">${escapeHtml(c.source_tags || "未分類")}</span>`}
         </div>
         <div class="vocab-card-badges">
+          ${dupById.has(Number(c.id)) ? `<span class="stamp stamp-duplicate">重複 ×${dupById.get(Number(c.id)).cards.length}</span>` : ""}
           ${strategyStampHtml(c.ceec_level, c.study_strategy, c.ceec_level_source)}
           ${c.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
           <span class="stamp ${c.last_rating ? `rate-${c.last_rating}` : "stamp-neutral"}">${escapeHtml(
@@ -1320,6 +1334,7 @@ function renderLibrary(cards) {
         <div class="vocab-card-actions">
           <button class="btn btn-sm btn-outline" type="button" onclick="speakCardFromLibrary(${c.id})">發音</button>
           ${c.notes && c.notes.length ? `<button class="btn btn-sm btn-outline" type="button" onclick="openLibraryNoteModal(${c.id})">原圖</button>` : ""}
+          ${dupById.has(Number(c.id)) ? `<button class="btn btn-sm btn-outline" type="button" onclick="mergeDuplicateGroup(${c.id})">合併這組重複</button>` : ""}
           <button class="btn btn-sm btn-danger" type="button" onclick="deleteLibraryCard(${c.id})">刪除</button>
         </div>
       </article>`
@@ -1346,6 +1361,17 @@ window.deleteLibraryCard = async (id) => {
   const data = VocabStore.deleteCard(id);
   updateStatsUI(data.stats);
   showToast("已刪除單字卡");
+  loadLibrary();
+};
+
+window.mergeDuplicateGroup = (id) => {
+  const group = VocabStore.duplicateGroups().find((g) => g.cards.some((c) => Number(c.id) === Number(id)));
+  if (!group) { showToast("這組已經不是重複了"); loadLibrary(); return; }
+  const names = group.cards.map((c) => c.term).join("、");
+  if (!confirm(`把這 ${group.cards.length} 張重複卡合併成一張嗎？\n${names}\n\n刷單字、熟悉度、測驗紀錄會加總，原圖和標籤會保留。`)) return;
+  const r = VocabStore.mergeDuplicateCards(group.cards.map((c) => c.id));
+  updateStatsUI(r.stats);
+  showToast(`已合併 ${r.merged} 張重複卡，紀錄保留`);
   loadLibrary();
 };
 
@@ -1507,6 +1533,8 @@ function bindEvents() {
   });
   $("searchInput").addEventListener("input", loadLibrary);
   $("libraryTagFilter").addEventListener("change", loadLibrary);
+  if ($("libraryKindFilter")) $("libraryKindFilter").addEventListener("change", loadLibrary);
+  if ($("librarySort")) $("librarySort").addEventListener("change", loadLibrary);
   if ($("libraryFamiliarityFilter")) $("libraryFamiliarityFilter").addEventListener("change", loadLibrary);
   document.querySelectorAll(".filter-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
@@ -1595,6 +1623,18 @@ const CHANGELOG = [
       "補齊舊卡會順便檢查舊卡：存成變化形的動詞會改回原形。",
     ],
     note: "舊卡要改原形，請到首頁按一次「補齊舊卡」。",
+  },
+  {
+    version: 3,
+    date: "2026-12-20",
+    items: [
+      "測驗做到一半跳出去或刷新，不會不見：回測驗頁可以按「繼續上次」接著做，也可以按「重新開始」。",
+      "測驗頁上方會顯示今天測了幾題、對幾題錯幾題，累積總數也看得到。",
+      "測驗可以分開測：上方選「全部」「只測單字」或「只測片語」。",
+      "字庫可以選只看單字或只看片語，也可以照字母 A-Z 排列。",
+      "字庫會標出重複抓的卡（紅色「重複」標籤）：按「重複」篩選只看重複的，按「合併這組重複」確認後合成一張，刷單字、熟悉度、測驗紀錄和原圖都會保留。",
+    ],
+    note: "注意：合併前會先跳確認，取消就不會動。更新後請滑掉重開一次。",
   },
 ];
 

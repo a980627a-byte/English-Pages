@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest-v2.json" />
   <script>try{if(localStorage.getItem("gsat_theme")==="dark")document.documentElement.dataset.theme="dark";}catch(e){}</script>
-  <link rel="stylesheet" href="./css/style.css?v=20261220dark" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220quizlib1" />
 </head>
 <body>
   <div class="app-shell">
@@ -175,9 +175,20 @@
               <button class="filter-chip" data-filter="no-quiz" type="button">沒測驗過</button>
               <button class="filter-chip" data-filter="quiz-wrong" type="button">測驗錯過</button>
               <button class="filter-chip" data-filter="confusable" type="button">有易混淆</button>
+              <button class="filter-chip" data-filter="duplicate" type="button">重複</button>
             </div>
             <div class="select-group">
 
+              <select id="libraryKindFilter" aria-label="單字或片語篩選">
+                <option value="all">單字＋片語</option>
+                <option value="word">只看單字</option>
+                <option value="phrase">只看片語</option>
+              </select>
+              <select id="librarySort" aria-label="字庫排序">
+                <option value="default">預設順序</option>
+                <option value="az">字母 A-Z</option>
+                <option value="za">字母 Z-A</option>
+              </select>
               <select id="libraryTagFilter" aria-label="來源標籤篩選">
                 <option value="">全部來源</option>
               </select>
@@ -285,10 +296,10 @@
 
   <div id="toast" class="toast hidden no-print"></div>
 
-  <script src="./js/storage.js?v=20261220verbbase1"></script>
+  <script src="./js/storage.js?v=20261220quizlib1"></script>
   <script src="./js/spotify.js?v=20261220e"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
-  <script src="./js/app.js?v=20261220verbbase1"></script>
+  <script src="./js/app.js?v=20261220quizlib1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>

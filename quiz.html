@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest-v2.json" />
   <script>try{if(localStorage.getItem("gsat_theme")==="dark")document.documentElement.dataset.theme="dark";}catch(e){}</script>
-  <link rel="stylesheet" href="./css/style.css?v=20261220dark" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220quizlib1" />
 </head>
 <body>
   <div class="app-shell">
@@ -34,6 +34,11 @@
           <button type="button" data-mode="mix">混合</button>
           <button type="button" data-mode="confusable">易混淆二選一</button>
         </div>
+        <div class="quiz-seg" id="quizSourceSeg" role="group" aria-label="測驗範圍">
+          <button type="button" data-source="all" class="active">全部</button>
+          <button type="button" data-source="word">只測單字</button>
+          <button type="button" data-source="phrase">只測片語</button>
+        </div>
         <div class="quiz-seg" id="quizCountSeg" role="group" aria-label="題數">
           <button type="button" data-count="10" class="active">10 題</button>
           <button type="button" data-count="20">20 題</button>
@@ -41,6 +46,7 @@
         </div>
       </div>
 
+      <div id="quizStats" class="quiz-stats card"></div>
       <div id="quizStage" class="quiz-stage"></div>
     </main>
 
@@ -53,9 +59,9 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="./js/storage.js"></script>
+  <script src="./js/storage.js?v=20261220quizlib1"></script>
   <script src="./js/spotify.js"></script>
-  <script src="./js/quiz.js"></script>
+  <script src="./js/quiz.js?v=20261220quizlib1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>

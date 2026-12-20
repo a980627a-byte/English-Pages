@@ -56,8 +56,10 @@ async function speakEnglish(text) {
 }
 window.speakQuizWord = speakEnglish;
 
+const QUIZ_PROGRESS_KEY = "gsat_quiz_progress_guest";
 const quiz = {
   mode: "en2zh",
+  source: "all",
   count: 10,
   pool: [],
   order: [],
@@ -80,6 +82,62 @@ function usableCards() {
     (c) => (c.term || "").trim() && (c.meaning_zh || "").trim()
   );
 }
+function sourceCards(cards) {
+  if (quiz.source === "phrase") return cards.filter((c) => VocabStore.isPhraseCard(c));
+  if (quiz.source === "word") return cards.filter((c) => !VocabStore.isPhraseCard(c));
+  return cards;
+}
+function renderQuizStats() {
+  const el = $("quizStats"); if (!el) return;
+  const st = VocabStore.getQuizStats();
+  el.innerHTML = `<strong>今天已測 ${st.today_total} 題</strong>（對 ${st.today_correct}・錯 ${st.today_wrong}）　累積 ${st.total} 題（對 ${st.correct}・錯 ${st.wrong}）`;
+}
+function saveQuizProgress() {
+  if (!quiz.order.length || quiz.index >= quiz.order.length) { localStorage.removeItem(QUIZ_PROGRESS_KEY); return; }
+  localStorage.setItem(QUIZ_PROGRESS_KEY, JSON.stringify({
+    mode: quiz.mode, source: quiz.source, count: quiz.count,
+    orderIds: quiz.order.map((c) => c.id), index: quiz.index, score: quiz.score,
+    picked: quiz.picked, wrongIds: quiz.wrong.map((c) => c.id),
+    current: quiz.current ? { cardId: quiz.current.card.id, dir: quiz.current.dir,
+      options: quiz.current.options.map((o) => ({ id: o.id, term: o.term, pos: o.pos || "", meaning_zh: o.meaning_zh })) } : null,
+    savedAt: new Date().toISOString(),
+  }));
+}
+function loadQuizProgress() {
+  try { return JSON.parse(localStorage.getItem(QUIZ_PROGRESS_KEY) || "null"); } catch { return null; }
+}
+function syncSeg(id, attr, value) {
+  $(id)?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", String(b.dataset[attr]) === String(value)));
+}
+function resumeQuiz(saved) {
+  const byId = new Map(usableCards().map((c) => [Number(c.id), c]));
+  quiz.mode = saved.mode || "en2zh"; quiz.source = saved.source || "all"; quiz.count = Number(saved.count ?? 10);
+  quiz.pool = usableCards();
+  quiz.order = (saved.orderIds || []).map((id) => byId.get(Number(id))).filter(Boolean);
+  quiz.index = Math.min(Number(saved.index || 0), Math.max(0, quiz.order.length - 1));
+  quiz.score = Number(saved.score || 0); quiz.picked = saved.picked ?? null;
+  quiz.wrong = (saved.wrongIds || []).map((id) => byId.get(Number(id))).filter(Boolean);
+  quiz.autoPlayedIndex = quiz.index;
+  syncSeg("quizModeSeg", "mode", quiz.mode); syncSeg("quizSourceSeg", "source", quiz.source); syncSeg("quizCountSeg", "count", quiz.count);
+  const card = quiz.order[quiz.index];
+  if (!card) { startQuiz(); return; }
+  if (saved.current && Number(saved.current.cardId) === Number(card.id) && Array.isArray(saved.current.options)) {
+    quiz.current = { card, dir: saved.current.dir, options: saved.current.options.map((o) => byId.get(Number(o.id)) || o) };
+  } else makeQuestion();
+  renderQuizStats(); renderQuiz();
+}
+function offerResume(saved) {
+  renderQuizStats();
+  $("quizStage").innerHTML = `<div class="card panel quiz-empty">
+    <p><strong>上次測驗還沒做完</strong></p>
+    <p>測到第 ${Number(saved.index || 0) + 1} / ${(saved.orderIds || []).length} 題，目前得分 ${Number(saved.score || 0)}。</p>
+    <div class="quiz-result-actions">
+      <button type="button" class="btn btn-primary" id="quizResumeBtn">繼續上次</button>
+      <button type="button" class="btn btn-outline" id="quizRestartBtn">重新開始</button>
+    </div></div>`;
+  $("quizResumeBtn").addEventListener("click", () => resumeQuiz(saved));
+  $("quizRestartBtn").addEventListener("click", () => { localStorage.removeItem(QUIZ_PROGRESS_KEY); startQuiz(); });
+}
 
 function makeQuestion() {
   const card = quiz.order[quiz.index];
@@ -99,22 +157,24 @@ function makeQuestion() {
         ? c.meaning_zh.trim() !== card.meaning_zh.trim()
         : c.term.trim().toLowerCase() !== card.term.trim().toLowerCase())
   );
+  const sameKind = others.filter((c) => VocabStore.isPhraseCard(c) === VocabStore.isPhraseCard(card));
   const sameLevel = shuffle(
-    others.filter((c) => c.ceec_level && c.ceec_level === card.ceec_level)
+    sameKind.filter((c) => c.ceec_level && c.ceec_level === card.ceec_level)
   );
-  const rest = shuffle(others.filter((c) => !sameLevel.includes(c)));
+  const rest = shuffle([...sameKind.filter((c) => !sameLevel.includes(c)), ...others.filter((c) => !sameKind.includes(c))]);
   const distractors = [...sameLevel, ...rest].slice(0, 3);
   quiz.current = { card, dir, options: shuffle([card, ...distractors]) };
 }
 
 function startQuiz(cards) {
   quiz.pool = usableCards();
+  const scoped = sourceCards(quiz.pool);
   if (quiz.mode === "confusable") {
-    const confPool = quiz.pool.filter((c) => VocabStore.confusableOthers(c).length);
+    const confPool = scoped.filter((c) => VocabStore.confusableOthers(c).length);
     if (!confPool.length) {
       $("quizStage").innerHTML = `
       <div class="card panel quiz-empty">
-        <p>目前沒有有易混淆字的卡片，先拍照加字或換其他模式。</p>
+        <p>這個範圍目前沒有有易混淆字的卡片，先拍照加字或換其他模式／範圍。</p>
         <a class="btn btn-primary" href="./index.html">去拍照加字</a>
       </div>`;
       return;
@@ -129,18 +189,19 @@ function startQuiz(cards) {
     quiz.wrong = [];
     quiz.autoPlayedIndex = -1;
     makeQuestion();
+    saveQuizProgress(); renderQuizStats();
     renderQuiz();
     return;
   }
-  if (quiz.pool.length < 4) {
+  if (quiz.pool.length < 4 || !scoped.length) {
     $("quizStage").innerHTML = `
       <div class="card panel quiz-empty">
-        <p>字庫至少要有 4 個字才能出題，目前只有 ${quiz.pool.length} 個。</p>
+        <p>${!scoped.length ? "這個範圍目前沒有卡片，換「全部」或先加字。" : `字庫至少要有 4 個字才能出題，目前只有 ${quiz.pool.length} 個。`}</p>
         <a class="btn btn-primary" href="./index.html">去拍照加字</a>
       </div>`;
     return;
   }
-  const source = cards && cards.length ? cards : quiz.pool;
+  const source = cards && cards.length ? cards : scoped;
   const shuffled = shuffle(source);
   quiz.order =
     quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
@@ -150,6 +211,7 @@ function startQuiz(cards) {
   quiz.wrong = [];
   quiz.autoPlayedIndex = -1;
   makeQuestion();
+  saveQuizProgress(); renderQuizStats();
   renderQuiz();
 }
 
@@ -160,6 +222,7 @@ function posHtml(card) {
 function renderQuiz() {
   const stage = $("quizStage");
   if (quiz.index >= quiz.order.length) {
+    localStorage.removeItem(QUIZ_PROGRESS_KEY); renderQuizStats();
     stage.innerHTML = `
       <div class="card panel quiz-result">
         <div class="quiz-result-label">測驗完成</div>
@@ -234,6 +297,7 @@ function renderQuiz() {
       quiz.index += 1;
       quiz.picked = null;
       if (quiz.index < quiz.order.length) makeQuestion();
+      saveQuizProgress();
       renderQuiz();
     });
   }
@@ -249,6 +313,7 @@ function pickOption(k) {
   } else {
     quiz.wrong.push(quiz.current.card);
   }
+  saveQuizProgress(); renderQuizStats();
   renderQuiz();
 }
 
@@ -257,7 +322,8 @@ function bindSeg(id, key, parse) {
     btn.addEventListener("click", () => {
       $(id).querySelectorAll("button").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      quiz[key] = parse(btn.dataset[key === "mode" ? "mode" : "count"]);
+      quiz[key] = parse(btn.dataset[key]);
+      localStorage.removeItem(QUIZ_PROGRESS_KEY);
       startQuiz();
     });
   });
@@ -266,6 +332,9 @@ function bindSeg(id, key, parse) {
 document.addEventListener("DOMContentLoaded", () => {
   VocabStore.init("guest");
   bindSeg("quizModeSeg", "mode", (v) => v);
+  bindSeg("quizSourceSeg", "source", (v) => v);
   bindSeg("quizCountSeg", "count", (v) => Number(v));
-  startQuiz();
+  const saved = loadQuizProgress();
+  if (saved && Array.isArray(saved.orderIds) && saved.orderIds.length && Number(saved.index || 0) < saved.orderIds.length) offerResume(saved);
+  else startQuiz();
 });
