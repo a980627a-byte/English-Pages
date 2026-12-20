@@ -6,24 +6,24 @@
   <meta name="theme-color" content="#1d3557" />
   <title>學測英文訂正本</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220e" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220f" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar no-print">
       <div class="brand">
-        <div class="brand-mark">英</div>
+        <div class="brand-mark" aria-hidden="true">VOC</div>
         <div>
           <h1>學測英文訂正本</h1>
-          <p class="subtitle">手寫筆記擷取 ・ 大考分級策略 ・ 自由熟悉度複習</p>
+          <p class="subtitle">Vocabulary</p>
         </div>
       </div>
-      <div class="header-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <input id="staticApiKeyInput" type="password" placeholder="輸入 Gemini API Key" style="width:180px;padding:6px 10px;font-size:0.82rem;" />
+      <div class="header-actions">
+        <input id="staticApiKeyInput" type="password" placeholder="輸入 Gemini API Key" class="header-key-input" />
         <button id="saveStaticApiKeyBtn" class="btn btn-primary btn-sm" type="button">儲存 Key</button>
         <button id="changeOwnKeyBtn" class="btn btn-outline btn-sm" type="button">換成我自己的 Key</button>
         <button id="spotifyConnectBtn" class="btn btn-outline btn-sm" type="button">連結 Spotify</button>
-        <label style="display:inline-flex;gap:4px;align-items:center;font-size:0.82rem;"><input id="spotifyResumeToggle" type="checkbox" /> 朗讀後自動續播</label>
+        <label class="header-toggle"><input id="spotifyResumeToggle" type="checkbox" /> 朗讀後自動續播</label>
       </div>
     </header>
 
