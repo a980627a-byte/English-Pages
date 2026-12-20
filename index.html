@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest-v2.json" />
   <script>try{if(localStorage.getItem("gsat_theme")==="dark")document.documentElement.dataset.theme="dark";}catch(e){}</script>
-  <link rel="stylesheet" href="./css/style.css?v=20261220flip1" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220intro1" />
 </head>
 <body>
   <div class="app-shell">
@@ -30,6 +30,7 @@
           <button id="saveStaticApiKeyBtn" class="btn btn-primary btn-sm" type="button">儲存 Key</button>
         </div>
         <div class="header-row header-row-secondary">
+          <button id="siteIntroBtn" class="btn btn-outline btn-sm" type="button">網站介紹</button>
           <button id="changeOwnKeyBtn" class="btn btn-outline btn-sm" type="button">換成我自己的 Key</button>
           <button id="spotifyConnectBtn" class="btn btn-outline btn-sm" type="button"><svg width="18" height="18" viewBox="0 0 24 24" style="vertical-align:-4px;margin-right:6px;" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#1DB954"/><path d="M17.9 10.9c-2.9-1.7-7.7-1.9-10.5-1-.5.1-1-.2-1.1-.6-.1-.5.2-1 .6-1.1 3.2-1 8.5-.8 11.9 1.1.4.2.6.8.3 1.2-.2.4-.8.6-1.2.4zm-.3 2.9c-.2.4-.7.5-1 .3-2.4-1.5-6.1-1.9-9-1-.4.1-.9-.1-1-.5-.1-.4.1-.9.5-1 3.3-1 7.5-.5 10.2 1.2.4.2.5.7.3 1zm-1 2.8c-.2.3-.6.4-.9.2-2.1-1.3-4.8-1.6-7.9-.9-.3.1-.7-.1-.8-.5-.1-.3.1-.7.5-.8 3.5-.8 6.6-.4 9 1.1.3.2.4.6.1.9z" fill="#fff"/></svg><span id="spotifyConnectLabel">連結 Spotify</span></button>
           <label class="header-toggle"><input id="spotifyResumeToggle" type="checkbox" /> 朗讀後自動續播</label>
@@ -236,6 +237,45 @@
     </div>
   </div>
 
+
+    <div id="firstIntro" class="apikey-guide hidden" role="dialog" aria-modal="true" aria-labelledby="firstIntroTitle">
+      <div class="apikey-guide-card first-intro-card">
+        <button id="firstIntroClose" class="apikey-guide-close" type="button" aria-label="關閉">×</button>
+        <h2 id="firstIntroTitle">歡迎使用學測英文訂正本</h2>
+        <p class="apikey-guide-intro">把考卷上標記的單字拍下來，變成可以複習和測驗的字卡。先看完這頁，下一步會教你設定免費的 API Key。</p>
+        <div class="first-intro-section">
+          <h3>1. 拍照訂正</h3>
+          <p>拍紅筆或螢光筆標記的考卷，網站會抓出單字和片語，做成字卡。整張單字表可以用「單字清單辨識」。存入前請自己檢查，辨識可能多抓或漏抓；原圖會存在「訂正原圖」。</p>
+        </div>
+        <div class="first-intro-section">
+          <h3>2. 複習字卡</h3>
+          <p>「刷單字」快速翻卡，「熟悉度」標記忘記、模糊、記得或超熟，「易混淆」把長得很像的字放在一起比較。</p>
+        </div>
+        <div class="first-intro-section">
+          <h3>3. 單字測驗</h3>
+          <p>可以看英文選中文、看中文選英文、混合測驗和易混淆二選一，也能只測單字或只測片語。做到一半跳出去，回來可以繼續上次；答錯的字會進今日錯題和累積錯題，可以重測。</p>
+        </div>
+        <div class="first-intro-section">
+          <h3>4. 單字庫</h3>
+          <p>所有字卡都在字庫，可以搜尋、篩選、照字母排列，也可以自己輸入單字生成卡片。重複抓到的卡會標「重複」，可以合併；「補齊舊卡」會補缺的內容、分開原文和例句，並把動詞改回原形。</p>
+        </div>
+        <div class="first-intro-section">
+          <h3>5. API Key</h3>
+          <p>辨識和生成字卡要用你自己的免費 Gemini API Key，下一步會一步一步教你領。Key 只存在你的手機，不要傳給別人。</p>
+        </div>
+        <div class="first-intro-section">
+          <h3>6. Spotify（可以不用）</h3>
+          <p>朗讀單字時音樂可能會停。連結自己的 Spotify 後，朗讀完會自動續播；這個功能需要 Spotify Premium，不連結也能正常背單字。</p>
+        </div>
+        <div class="first-intro-section">
+          <h3>7. 備份</h3>
+          <p>字卡存在這個瀏覽器裡，清掉網站資料或換手機可能會不見。請定期按首頁「匯出備份」，換裝置時再「匯入備份」。備份檔裡有你的 API Key，不要傳給別人。</p>
+        </div>
+        <p class="apikey-guide-note">小提醒：iPhone 要聽朗讀，請關掉靜音模式。之後想再看介紹，點首頁上方的「網站介紹」。</p>
+        <button id="firstIntroOk" class="btn btn-primary btn-lg apikey-guide-btn" type="button">開始設定 API Key</button>
+      </div>
+    </div>
+
     <div id="apiKeyGuide" class="apikey-guide hidden" role="dialog" aria-modal="true" aria-labelledby="apiKeyGuideTitle">
       <div class="apikey-guide-card">
         <button id="apiKeyGuideClose" class="apikey-guide-close" type="button" aria-label="先逛逛">×</button>
@@ -299,7 +339,7 @@
   <script src="./js/storage.js?v=20261220flip1"></script>
   <script src="./js/spotify.js?v=20261220e"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
-  <script src="./js/app.js?v=20261220flip1"></script>
+  <script src="./js/app.js?v=20261220intro1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>

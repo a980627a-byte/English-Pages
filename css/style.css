@@ -953,3 +953,10 @@ select {
 .quiz-wrong-head span { color: var(--ink-muted); font-size: 0.9rem; }
 .quiz-wrong-scroll { max-height: 260px; overflow-y: auto; }
 .quiz-wrong-item .quiz-wrong-count { margin-left: auto; color: var(--red); font-size: 0.85rem; white-space: nowrap; }
+
+/* First-time site intro (separate from update reminder) */
+.first-intro-card { max-width: 520px; }
+.first-intro-section { border-top: 1px solid var(--border); padding: 10px 0 2px; }
+.first-intro-section h3 { font-size: 1.08rem; margin: 0 0 4px; }
+.first-intro-section p { font-size: 0.98rem; line-height: 1.65; margin: 0 0 8px; color: var(--ink); }
+.first-intro-card .apikey-guide-note { margin-bottom: 14px; }

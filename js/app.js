@@ -1589,11 +1589,53 @@ function initApiKeyGuide() {
     if (guideInput) guideInput.value = "";
     guide.classList.remove("hidden");
   });
-  if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+  if (!(localStorage.getItem("gsat_gemini_api_key") || "").trim() && localStorage.getItem("gsat_first_intro_seen")) {
     guide.classList.remove("hidden");
   }
 }
 initApiKeyGuide();
+
+/* 第一次使用介紹：和更新提醒分開。
+   全新使用者（沒卡片、沒 Key、沒看過介紹）先看介紹，關閉後才跳 API Key 教學；
+   舊使用者（有卡片或 Key）不跳介紹，只記為已看過。首頁「網站介紹」可隨時重看。 */
+function initFirstIntro() {
+  const modal = $("firstIntro");
+  if (!modal || modal.dataset.bound) return;
+  modal.dataset.bound = "1";
+  const okBtn = $("firstIntroOk");
+  let firstFlow = false;
+  const openIntro = (isFirst) => {
+    firstFlow = Boolean(isFirst);
+    if (okBtn) okBtn.textContent = firstFlow ? "開始設定 API Key" : "知道了";
+    modal.classList.remove("hidden");
+    modal.querySelector(".first-intro-card")?.scrollTo(0, 0);
+  };
+  const closeIntro = () => {
+    modal.classList.add("hidden");
+    localStorage.setItem("gsat_first_intro_seen", "1");
+    if (firstFlow && !(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+      $("apiKeyGuide")?.classList.remove("hidden");
+    }
+    firstFlow = false;
+  };
+  okBtn?.addEventListener("click", closeIntro);
+  $("firstIntroClose")?.addEventListener("click", closeIntro);
+  $("siteIntroBtn")?.addEventListener("click", () => openIntro(false));
+
+  if (localStorage.getItem("gsat_first_intro_seen")) return;
+  let hasCards = false;
+  try { hasCards = VocabStore.getCards().length > 0; } catch { hasCards = false; }
+  const hasKey = Boolean((localStorage.getItem("gsat_gemini_api_key") || "").trim());
+  if (hasCards || hasKey) {
+    /* 舊使用者不跳第一次介紹；沒 Key 的照舊跳 API Key 教學 */
+    localStorage.setItem("gsat_first_intro_seen", "1");
+    if (!hasKey) $("apiKeyGuide")?.classList.remove("hidden");
+    return;
+  }
+  $("apiKeyGuide")?.classList.add("hidden");
+  openIntro(true);
+}
+initFirstIntro();
 
 /* 更新提醒：每次網站更新在 CHANGELOG 尾端加一筆（version 遞增），
    並同步換 index.html 裡 app.js 的版本參數破快取。
@@ -1665,6 +1707,16 @@ const CHANGELOG = [
     ],
     note: "注意：更新後請滑掉重開一次。刷單字和易混淆模式沒有變。",
   },
+  {
+    version: 7,
+    date: "2026-12-20",
+    items: [
+      "第一次進來的人會先看到「網站介紹」，一次看懂拍照訂正、複習、測驗、字庫、API Key、Spotify 和備份怎麼用，看完才會跳 API Key 教學。",
+      "介紹和更新提醒是分開的：更新提醒只講這次改了什麼，網站介紹講整個網站怎麼用。",
+      "想再看介紹，點首頁上方的「網站介紹」就可以重看。",
+    ],
+    note: "注意：已經在用的人不會跳第一次介紹。更新後請滑掉重開一次。",
+  },
 ];
 
 function initUpdateReminder() {
@@ -1729,7 +1781,7 @@ function initUpdateReminder() {
   $("updateReminderClose")?.addEventListener("click", dismiss);
 
   /* API Key 教學或靜音提醒開著時先等，避免兩個視窗打架 */
-  const blockers = ["apiKeyGuide", "silentReminder"]
+  const blockers = ["firstIntro", "apiKeyGuide", "silentReminder"]
     .map((id) => $(id))
     .filter(Boolean);
   const showWhenClear = () => {
