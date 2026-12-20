@@ -15,6 +15,49 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+/* 動詞原形程式檢查：prompt 之外的最後防線。
+   詞性是動詞（v.）卻回傳變化形時，優先用 variants 裡的原形候選，
+   沒有才用規則還原；adj. 的 ed/ing 形容詞一律保留。 */
+const IRREGULAR_VERB_BASE = { went:"go",gone:"go",took:"take",taken:"take",brought:"bring",thought:"think",bought:"buy",caught:"catch",taught:"teach",found:"find",left:"leave",felt:"feel",kept:"keep",slept:"sleep",met:"meet",paid:"pay",said:"say",sold:"sell",told:"tell",stood:"stand",understood:"understand",won:"win",lost:"lose",made:"make",came:"come",became:"become",gave:"give",given:"give",saw:"see",seen:"see",did:"do",done:"do",had:"have",was:"be",were:"be",been:"be",got:"get",gotten:"get",ran:"run",sat:"sit",spoke:"speak",spoken:"speak",wrote:"write",written:"write",drove:"drive",driven:"drive",chose:"choose",chosen:"choose",broke:"break",broken:"break",forgot:"forget",forgotten:"forget",grew:"grow",grown:"grow",knew:"know",known:"know",threw:"throw",thrown:"throw",wore:"wear",worn:"wear",began:"begin",begun:"begin",drank:"drink",drunk:"drink",sang:"sing",sung:"sing",swam:"swim",swum:"swim",held:"hold",heard:"hear",sent:"send",built:"build",spent:"spend",meant:"mean",dealt:"deal" };
+function verbWordBase(w) {
+  const x = String(w || "").toLowerCase();
+  if (IRREGULAR_VERB_BASE[x]) return IRREGULAR_VERB_BASE[x];
+  if (/ied$/.test(x) && x.length > 4) return x.slice(0, -3) + "y";
+  if (/ying$/.test(x) && x.length > 5) return x.slice(0, -4) + "ie";
+  if (/ing$/.test(x) && x.length > 5) {
+    let stem = x.slice(0, -3);
+    if (/([^aeiou])\1$/.test(stem)) stem = stem.slice(0, -1);
+    else if (/[^aeiou][aeiou][^aeiouwxy]$/.test(stem) && stem.length <= 5) stem += "e";
+    return stem;
+  }
+  if (/ed$/.test(x) && x.length > 4) {
+    let stem = x.slice(0, -2);
+    if (/([^aeiou])\1$/.test(stem)) return stem.slice(0, -1);
+    if (/(s|z|x|ch|sh|c|g|v)$/.test(stem)) return stem + "e";
+    return stem;
+  }
+  if (/ies$/.test(x) && x.length > 4) return x.slice(0, -3) + "y";
+  if (/(ses|xes|zes|ches|shes)$/.test(x)) return x.slice(0, -2);
+  if (/s$/.test(x) && !/(ss|us|is)$/.test(x) && x.length > 3) return x.slice(0, -1);
+  return x;
+}
+function looksInflectedVerb(term) {
+  const first = String(term || "").trim().toLowerCase().split(/[\s.]+/)[0] || "";
+  return Boolean(first) && verbWordBase(first) !== first;
+}
+function fixVerbBaseTerm(term, pos, variants) {
+  const t = String(term || "").trim();
+  const p = String(pos || "").toLowerCase();
+  if (!t || !/v\./.test(p)) return t;
+  if (!looksInflectedVerb(t)) return t;
+  const cands = (variants || []).map((v) => String(v || "").trim())
+    .filter((v) => v && !looksInflectedVerb(v));
+  if (cands.length) return cands.sort((a, b) => a.length - b.length)[0];
+  const parts = t.split(/(\s+)/);
+  parts[0] = verbWordBase(parts[0]);
+  return parts.join("");
+}
+
 
 function showToast(msg) {
   const el = $("toast");
@@ -858,12 +901,12 @@ ${jsonTail}`;
     progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
-1. 輸入的 variants 是同一個字在照片不同區塊抓到的寫法變形（如 assigned/assign），請依 context_original 原句中的實際用法判斷最合理的 term 寫法：動詞用原形、ed/ing 形容詞保留原樣、名詞用單數；沒有原句時用最接近原形的寫法。term 只能是 variants 其中之一或其正確原形。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
+1. **動詞一律輸出原形（base form），不可保留原句或 variants 的變化形**：不論原句或 variants 是過去式、過去分詞、現在分詞或第三人稱單數，term 都要寫原形，例如 assigned→assign、took/taking/taken/takes→take、went/gone→go；片語中的動詞也用原形，例如 took off→take off、looked forward to→look forward to（保留完整搭配結構，如 take ... into account）。variants 只是同一個字在不同區塊抓到的寫法變形，用來判斷是哪個字，不是 term 的候選寫法。**例外：詞性判定為 adj. 的 ed/ing 形容詞保留原樣**（interested、interesting、bored、tired），只有詞性是動詞（v.）時才還原；被動用法裡的過去分詞仍是動詞，要還原原形。複數名詞還原單數。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
 2. 例句分兩個欄位且都附中文翻譯：original_sentence 放照片原文句（有 context_original 才填，格式「原句（翻譯）」，沒有就空字串）；example_sentence 放一句學測常考例句（格式「例句（翻譯）」）。不要加「原文：」「例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
 5. word_family、synonyms 依「英文 詞性 中文」；confusable_words 若有形近或易混淆字，依「英文 (詞性) 中文：補充例句（中文翻譯）」列出對比，用 vs. 分隔，每個易混淆字都要附一句補充例句（例如 adapt (v.) 適應：We must adapt to change.（我們必須適應改變。） vs. adopt (v.) 領養、採用：They decided to adopt a dog.（他們決定領養一隻狗。））；沒有易混淆字留空。collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
-請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     let doneCount = 0;
     let failedBatches = 0;
     let lastGenErr = "";
@@ -875,7 +918,7 @@ ${jsonTail}`;
       const cur = state.extractedItems[idx];
       /* 採用第二段依原句判斷的寫法；使用者已手改過 term 就保留手改的 */
       const chosenTerm = (!cur._edited?.term && genKey && genKey === normTermKey(cur.term))
-        ? displayTerm(gen.term) : cur.term;
+        ? displayTerm(fixVerbBaseTerm(gen.term, gen.pos, terms[cur._uid]?.variants)) : cur.term;
       const merged = applyCeecLevel({ ...gen, term: chosenTerm, _selected: cur._selected });
       for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
       merged._edited = cur._edited;
@@ -1045,7 +1088,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     if (!gData) throw new Error(lastErr);
     const rawText = gData.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
     const data = JSON.parse(rawText);
-    const items = (data.items || []).map((item) => applyCeecLevel({ ...item, _selected: true }));
+    const items = (data.items || []).map((item) => applyCeecLevel({ ...item, term: fixVerbBaseTerm(item.term, item.pos), _selected: true }));
     if (!items.length) throw new Error("生成不到這個單字，請檢查拼字");
     state.currentImageDataUrl = "";
     state.currentImageDataUrls = [];
@@ -1087,12 +1130,20 @@ function backfillNeeds(card) {
   if (!String(card.cloze_sentence || "").trim()) needs.push("cloze_sentence");
   const confMissing = VocabStore.parseConfusable(card.confusable_words).filter((e) => !e.example);
   if (confMissing.length) needs.push("confusable_examples");
+  if (/v\./.test(String(card.pos || "").toLowerCase()) && looksInflectedVerb(card.term)) needs.push("term_base");
   return needs;
 }
 
 function mergeBackfill(card, gen) {
   const patch = {};
   const needs = backfillNeeds(card);
+  const baseTerm = String(gen.base_term || "").trim();
+  if (baseTerm && baseTerm.toLowerCase() !== String(card.term || "").trim().toLowerCase()
+      && (needs.includes("term_base") || !String(card.pos || "").trim())) {
+    const dup = VocabStore.getCards().some((c) => Number(c.id) !== Number(card.id)
+      && String(c.term || "").trim().toLowerCase() === baseTerm.toLowerCase());
+    if (!dup) { patch.term = baseTerm; patch._term_base = true; }
+  }
   for (const f of ["pos", "phonetic", "meaning_zh", "collocations", "cloze_sentence"]) {
     if (needs.includes(f) && String(gen[f] || "").trim()) patch[f] = String(gen[f]).trim();
   }
@@ -1155,6 +1206,7 @@ async function runBackfill() {
       const batch = batches[b];
       const input = batch.map((c) => ({
         term: c.term,
+        pos: c.pos || "",
         meaning_zh: c.meaning_zh || "",
         needs: backfillNeeds(c),
         example_sentence: exampleOf(c),
@@ -1162,8 +1214,8 @@ async function runBackfill() {
         confusable_missing_example: VocabStore.parseConfusable(c.confusable_words).filter((e) => !e.example).map((e) => e.term),
       }));
       const prompt = `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，格式「英文例句（中文翻譯）」。
-請只回傳純 JSON：{"items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，格式「英文例句（中文翻譯）」；term_base（或 pos 缺失）時檢查 term：若是動詞或片語動詞的變化形（過去式/過去分詞/現在分詞/第三人稱單數），base_term 回正確原形（如 assigned→assign、took off→take off）；若 term 已是原形、或 ed/ing 是形容詞（interested、interesting）、或是名詞，base_term 回空字串。term 欄位一律原樣回輸入的 term，不要改。
+請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
       let items = null, lastErr = null;
       for (let attempt = 0; attempt < 2 && !items; attempt++) {
@@ -1534,6 +1586,15 @@ const CHANGELOG = [
       "首頁新增今日已背、累積背過、待標記熟悉度。",
     ],
     note: "注意：備份檔裡有你的 API Key，不要傳給別人。更新後請滑掉重開一次。",
+  },
+  {
+    version: 2,
+    date: "2026-12-20",
+    items: [
+      "動詞一律存原形：辨識和輸入生成都會把過去式等變化形改回原形（assigned→assign），ed/ing 形容詞保留。",
+      "補齊舊卡會順便檢查舊卡：存成變化形的動詞會改回原形。",
+    ],
+    note: "舊卡要改原形，請到首頁按一次「補齊舊卡」。",
   },
 ];
 
