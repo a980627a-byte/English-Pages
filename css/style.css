@@ -838,8 +838,8 @@ select {
 .confusable-face { position: absolute; inset: 0; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--surface-tint); backface-visibility: hidden; -webkit-backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow-y: auto; }
 .confusable-back { transform: rotateY(180deg); justify-content: flex-start; overflow-y: auto; }
 .confusable-hint { color: var(--ink-muted); font-size: 0.8rem; margin-top: 8px; }
-.confusable-term { font-size: 1.6rem; font-weight: 700; font-family: Georgia, "Times New Roman", serif; }
+.confusable-term { font-size: 1.6rem; font-weight: 700; font-family: Georgia, "Times New Roman", serif; max-width: 100%; overflow-wrap: anywhere; line-height: 1.2; }
 .confusable-pos { color: var(--ink-muted); font-size: 0.88rem; }
 .confusable-meaning { font-size: 1.1rem; font-weight: 700; color: var(--navy); margin: 6px 0; }
 .confusable-example { color: var(--ink-muted); font-size: 0.85rem; line-height: 1.45; overflow-wrap: anywhere; }
-.confusable-diff { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 0.92rem; }
+.confusable-diff { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 0.92rem; font-weight: 700; }

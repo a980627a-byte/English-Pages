@@ -289,11 +289,13 @@ function renderConfusableStage() {
   };
   const flipHtml = (term, pos, meaning, rawExample) => {
     const example = cleanExample(rawExample);
+    const termLen = String(term || "").replace(/\s+/g, "").length;
+    const termSize = termLen <= 8 ? "1.6rem" : termLen <= 11 ? "1.25rem" : termLen <= 14 ? "1.05rem" : "0.9rem";
     return `
     <div class="confusable-flip" onclick="if(Date.now()>=confusableSuppressClickUntil)this.classList.toggle('flipped')" role="button" aria-label="${escapeHtml(term)} 點一下翻面">
       <div class="confusable-flip-inner">
         <div class="confusable-face confusable-front">
-          <div class="confusable-term">${escapeHtml(term)}</div>
+          <div class="confusable-term" style="font-size:${termSize}">${escapeHtml(term)}</div>
           <div class="confusable-hint">點一下翻面</div>
         </div>
         <div class="confusable-face confusable-back">
@@ -314,8 +316,19 @@ function renderConfusableStage() {
         );
       }).join("")
     : flipHtml("—", "", "", "");
-  const diff = [card, ...others.map((e) => ({ term: e.term, meaning_zh: e.meaning }))]
-    .map((x) => `${x.term}${x.meaning_zh ? ` ${x.meaning_zh}` : ""}`).join(" vs. ");
+  const diffEntries = [
+    { term: card.term, pos: card.pos, meaning: card.meaning_zh },
+    ...others.map((e) => {
+      const found = all.find((c) => String(c.term || "").trim().toLowerCase() === e.term.toLowerCase());
+      return { term: e.term, pos: e.pos || (found ? found.pos : ""), meaning: (found && found.meaning_zh) || e.meaning };
+    }),
+  ];
+  const diff = diffEntries
+    .map((x) => {
+      const pos = String(x.pos || "").trim();
+      const posText = pos ? ` (${pos.replace(/^\(|\)$/g, "")})` : "";
+      return `${x.term}${posText}${x.meaning ? ` ${x.meaning}` : ""}`;
+    }).join(" vs. ");
   stage.innerHTML = `
     <div class="card review-card" id="confusableCard">
       <div class="review-meta-row">
