@@ -1636,23 +1636,8 @@ initFirstIntro();
 /* 更新提醒：每次網站更新在 CHANGELOG 尾端加一筆（version 遞增），
    並同步換 index.html 裡 app.js 的版本參數破快取。
    手機只存看過的版本（gsat_seen_update_version），只跳沒看過的更新，
-   跳過多次會合併成一次；按「知道了」或 × 才記為看過。 */
+   跳過多次會合併成一次；一顯示就記為看過，不用等按「知道了」。 */
 const CHANGELOG = [
-  {
-    version: 1,
-    date: "2026-12-20",
-    items: [
-      "拍照辨識更準：先用 Gemini 4 Hydrogen 抓字，額度用完自動改用 Lite；紅筆和任何顏色螢光筆都會抓。",
-      "新增「單字清單辨識」：整張單字表不用標記也能抓。",
-      "複習新增「刷單字」和「易混淆」模式，測驗新增「易混淆二選一」。",
-      "主頁可直接輸入單字生成卡片；原文和例句分開顯示。",
-      "新增匯出／匯入備份、補齊舊卡（缺什麼補什麼）。",
-      "第一次使用會教怎麼領自己的免費 API Key；舊使用者可點「換成我自己的 Key」。",
-      "Spotify 改成連自己的帳號（需 Premium），朗讀完自動續播照舊。",
-      "首頁新增今日已背、累積背過、待標記熟悉度。",
-    ],
-    note: "注意：備份檔裡有你的 API Key，不要傳給別人。更新後請滑掉重開一次。",
-  },
   {
     version: 2,
     date: "2026-12-20",
@@ -1764,12 +1749,16 @@ function initUpdateReminder() {
   intro.className = "apikey-guide-intro";
   intro.textContent = "這次新增／改了：";
   body.appendChild(intro);
+  const seenNotes = new Set();
+  let lastDate = null;
+  let needsReopenNote = false;
   unseen.forEach((entry) => {
-    if (unseen.length > 1) {
+    if (unseen.length > 1 && entry.date !== lastDate) {
       const h = document.createElement("p");
       h.style.cssText = "font-weight:700;margin:12px 0 4px;";
       h.textContent = entry.date;
       body.appendChild(h);
+      lastDate = entry.date;
     }
     const ul = document.createElement("ul");
     ul.className = "apikey-guide-steps";
@@ -1780,13 +1769,28 @@ function initUpdateReminder() {
     });
     body.appendChild(ul);
     if (entry.note) {
-      const note = document.createElement("p");
-      note.className = "apikey-guide-note";
-      note.style.marginBottom = "14px";
-      note.textContent = entry.note;
-      body.appendChild(note);
+      if (entry.note.includes("更新後請滑掉重開一次")) needsReopenNote = true;
+      const text = entry.note
+        .replace(/更新後請滑掉重開一次，才會/g, "重開後才會")
+        .replace(/更新後請滑掉重開一次。?/g, "")
+        .trim();
+      if (text && !seenNotes.has(text)) {
+        seenNotes.add(text);
+        const note = document.createElement("p");
+        note.className = "apikey-guide-note";
+        note.style.marginBottom = "14px";
+        note.textContent = text;
+        body.appendChild(note);
+      }
     }
   });
+  if (needsReopenNote) {
+    const note = document.createElement("p");
+    note.className = "apikey-guide-note";
+    note.style.marginBottom = "14px";
+    note.textContent = "注意：更新後請滑掉重開一次。";
+    body.appendChild(note);
+  }
 
   const dismiss = () => {
     localStorage.setItem("gsat_seen_update_version", String(latest));
@@ -1801,6 +1805,7 @@ function initUpdateReminder() {
     .filter(Boolean);
   const showWhenClear = () => {
     if (blockers.some((el) => !el.classList.contains("hidden"))) return false;
+    localStorage.setItem("gsat_seen_update_version", String(latest));
     modal.classList.remove("hidden");
     return true;
   };
