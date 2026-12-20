@@ -287,6 +287,11 @@ function renderConfusableStage() {
     const idx = s.lastIndexOf("補充例句：");
     return (idx >= 0 ? s.slice(idx + "補充例句：".length) : s).trim();
   };
+  const exampleHtml = (example) => {
+    const m = example.match(/^(.*?)[（(]([^（()）]*[\u4e00-\u9fff][^（()）]*)[）)]\s*$/s);
+    if (!m) return `<p class="confusable-example-en"><strong>例句：</strong>${escapeHtml(example)}</p>`;
+    return `<p class="confusable-example-en"><strong>例句：</strong>${escapeHtml(m[1].trim())}</p><p class="confusable-example-zh">${escapeHtml(m[2].trim())}</p>`;
+  };
   const flipHtml = (term, pos, meaning, rawExample) => {
     const example = cleanExample(rawExample);
     const termLen = String(term || "").replace(/\s+/g, "").length;
@@ -300,7 +305,7 @@ function renderConfusableStage() {
           <div class="confusable-hint">點一下翻面看例句</div>
         </div>
         <div class="confusable-face confusable-back">
-          ${example ? `<div class="confusable-example"><strong>例句：</strong>${escapeHtml(example)}</div>` : `<div class="confusable-example">沒有例句</div>`}
+          ${example ? `<div class="confusable-example">${exampleHtml(example)}</div>` : `<div class="confusable-example">沒有例句</div>`}
         </div>
       </div>
     </div>`;
