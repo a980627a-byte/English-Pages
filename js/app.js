@@ -1419,6 +1419,20 @@ document.addEventListener("DOMContentLoaded", () => {
   updateStatsUI(VocabStore.getStats());
   const keyInput = $("staticApiKeyInput");
   if (keyInput) keyInput.value = localStorage.getItem("gsat_gemini_api_key") || "";
+  const guide = $("apiKeyGuide");
+  if (guide && !(localStorage.getItem("gsat_gemini_api_key") || "").trim()) {
+    guide.classList.remove("hidden");
+    $("apiKeyGuideClose")?.addEventListener("click", () => guide.classList.add("hidden"));
+    const guideInput = $("apiKeyGuideInput");
+    guideInput?.addEventListener("input", () => {
+      const v = (guideInput.value || "").trim();
+      if (v.length < 20) return;
+      localStorage.setItem("gsat_gemini_api_key", v);
+      if (keyInput) keyInput.value = v;
+      guide.classList.add("hidden");
+      showToast("API Key 已儲存，之後不會再跳這個頁面");
+    });
+  }
   if ($("saveStaticApiKeyBtn")) {
     $("saveStaticApiKeyBtn").addEventListener("click", () => {
       localStorage.setItem("gsat_gemini_api_key", (keyInput?.value || "").trim());

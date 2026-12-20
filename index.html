@@ -206,6 +206,23 @@
   </div>
 
   <div id="imageModal" class="modal hidden no-print" role="dialog" aria-modal="true">
+    <div id="apiKeyGuide" class="apikey-guide hidden" role="dialog" aria-modal="true" aria-labelledby="apiKeyGuideTitle">
+      <div class="apikey-guide-card">
+        <button id="apiKeyGuideClose" class="apikey-guide-close" type="button" aria-label="先逛逛">×</button>
+        <h2 id="apiKeyGuideTitle">先設定你的 API Key</h2>
+        <p class="apikey-guide-intro">免費的，用你自己的 Google 帳號領一把，只存在你的手機。</p>
+        <ol class="apikey-guide-steps">
+          <li>點下面按鈕，登入 Google</li>
+          <li>點 Create API key</li>
+          <li>名字和專案不用改，點 Create key，跳出 API key details，點 API Key 右邊的複製圖示</li>
+          <li>回來貼在下面，就完成了</li>
+        </ol>
+        <a class="btn btn-primary btn-lg apikey-guide-btn" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">取得我的 API Key</a>
+        <input id="apiKeyGuideInput" type="password" placeholder="把 API Key 貼在這裡" autocomplete="off" />
+        <p class="apikey-guide-note">貼上自動儲存，之後不會再跳這個頁面。</p>
+      </div>
+    </div>
+
     <div class="modal-backdrop" id="modalBackdrop"></div>
     <div class="modal-content">
       <div class="modal-header">

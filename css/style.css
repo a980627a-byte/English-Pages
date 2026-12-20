@@ -845,3 +845,15 @@ select {
 .confusable-example { color: var(--ink); font-size: 0.88rem; line-height: 1.45; text-align: left; overflow-wrap: anywhere; width: 100%; }
 .confusable-example p { margin: 0; }
 .confusable-example-zh { margin-top: 6px !important; color: var(--ink-muted); font-size: 0.82rem; }
+
+/* API Key onboarding guide */
+.apikey-guide { position: fixed; inset: 0; z-index: 120; background: rgba(28,25,23,0.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.apikey-guide.hidden { display: none; }
+.apikey-guide-card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px 20px; width: 100%; max-width: 440px; max-height: 92vh; overflow-y: auto; }
+.apikey-guide-card h2 { font-size: 1.5rem; margin: 0 32px 8px 0; }
+.apikey-guide-close { position: absolute; top: 10px; right: 14px; border: none; background: none; font-size: 1.6rem; line-height: 1; color: var(--ink-muted); cursor: pointer; padding: 6px; }
+.apikey-guide-intro { color: var(--ink-muted); font-size: 1rem; margin: 0 0 14px; }
+.apikey-guide-steps { font-size: 1.05rem; line-height: 1.7; margin: 0 0 18px; padding-left: 1.4em; }
+.apikey-guide-btn { display: block; text-align: center; text-decoration: none; width: 100%; box-sizing: border-box; margin-bottom: 14px; }
+#apiKeyGuideInput { width: 100%; box-sizing: border-box; padding: 13px; font-size: 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-tint); }
+.apikey-guide-note { color: var(--ink-muted); font-size: 0.85rem; margin: 8px 0 0; }
