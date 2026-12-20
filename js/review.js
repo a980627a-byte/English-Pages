@@ -287,10 +287,22 @@ function renderConfusableStage() {
     const idx = s.lastIndexOf("補充例句：");
     return (idx >= 0 ? s.slice(idx + "補充例句：".length) : s).trim();
   };
-  const exampleHtml = (example) => {
-    const m = example.match(/^(.*?)[（(]([^（()）]*[\u4e00-\u9fff][^（()）]*)[）)]\s*$/s);
-    if (!m) return `<p class="confusable-example-en"><strong>例句：</strong>${escapeHtml(example)}</p>`;
-    return `<p class="confusable-example-en"><strong>例句：</strong>${escapeHtml(m[1].trim())}</p><p class="confusable-example-zh">${escapeHtml(m[2].trim())}</p>`;
+  const exampleHtml = (example, term) => {
+    const s = String(example || "").replace(/_{2,}/g, term || "____").trim();
+    let en = s;
+    let zh = "";
+    const paren = s.match(/^(.*?)[（(]([^（()）]*[\u4e00-\u9fff][^（()）]*)[）)]\s*[。.]?\s*$/s);
+    if (paren) {
+      en = paren[1].trim();
+      zh = paren[2].trim();
+    } else {
+      const split = s.match(/^(.*?[.!?])\s*([\u4e00-\u9fff].*)$/s);
+      if (split) {
+        en = split[1].trim();
+        zh = split[2].trim();
+      }
+    }
+    return `<p class="confusable-example-en"><strong>例句：</strong>${escapeHtml(en)}</p>${zh ? `<p class="confusable-example-zh">${escapeHtml(zh)}</p>` : ""}`;
   };
   const flipHtml = (term, pos, meaning, rawExample) => {
     const example = cleanExample(rawExample);
@@ -305,7 +317,7 @@ function renderConfusableStage() {
           <div class="confusable-hint">點一下翻面看例句</div>
         </div>
         <div class="confusable-face confusable-back">
-          ${example ? `<div class="confusable-example">${exampleHtml(example)}</div>` : `<div class="confusable-example">沒有例句</div>`}
+          ${example ? `<div class="confusable-example">${exampleHtml(example, term)}</div>` : `<div class="confusable-example">沒有例句</div>`}
         </div>
       </div>
     </div>`;
@@ -382,6 +394,8 @@ function renderSwipeStage() {
   }
   if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
   const card = state.cards[state.currentIndex];
+  const swipeTermLen = String(card.term || "").length;
+  const swipeTermSize = swipeTermLen <= 8 ? "2.6rem" : swipeTermLen <= 10 ? "2.2rem" : swipeTermLen <= 12 ? "1.9rem" : swipeTermLen <= 14 ? "1.65rem" : swipeTermLen <= 17 ? "1.4rem" : swipeTermLen <= 21 ? "1.2rem" : "1rem";
   stage.innerHTML = `
     <div class="card review-card swipe-card" id="swipeCard">
       <div class="review-meta-row">
@@ -390,7 +404,7 @@ function renderSwipeStage() {
       </div>
       ${!state.isRevealed ? `
         <div class="swipe-face">
-          <h2 class="term-title swipe-term">${escapeHtml(card.term)}</h2>
+          <h2 class="term-title swipe-term" style="font-size:${swipeTermSize}">${escapeHtml(card.term)}</h2>
           <div class="term-sub">${escapeHtml([card.pos, card.phonetic].filter(Boolean).join(" "))}</div>
           <div class="hint">點卡片翻面，左右滑換張</div>
         </div>` : `
