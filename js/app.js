@@ -41,12 +41,13 @@ function startAiProgress(id, estSec, stages) {
     if (fill) fill.style.width = pct + "%";
     let stage = stages[0][1];
     for (const [at, text] of stages) if (elapsed / estSec >= at) stage = text;
-    if (label) label.textContent = noteText || `${stage}… 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）`;
+    if (label) label.textContent = `${noteText || stage + "…"} 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）`;
   };
+  el._aiTick = tick;
   tick();
   el._aiTimer = setInterval(tick, 200);
   return {
-    note(text) { noteText = text || ""; },
+    note(text) { noteText = text || ""; if (el._aiTick) el._aiTick(); },
     phase(text, est2) {
       noteText = "";
       const t1 = Date.now();
@@ -55,8 +56,9 @@ function startAiProgress(id, estSec, stages) {
         const e1 = (t1 - t0) / 1000, e2 = (Date.now() - t1) / 1000;
         const pct = Math.min(90, 45 + Math.floor((e2 / (est2 || 15)) * 45));
         if (fill) fill.style.width = pct + "%";
-        if (label) label.textContent = noteText || `${text}… 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）`;
+        if (label) label.textContent = `${noteText || text + "…"} 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）`;
       };
+      el._aiTick = tick2;
       tick2();
       el._aiTimer = setInterval(tick2, 200);
     },
