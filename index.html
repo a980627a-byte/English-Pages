@@ -10,7 +10,8 @@
   <meta name="apple-mobile-web-app-title" content="學測英文訂正本" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest-v2.json" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220g" />
+  <script>try{if(localStorage.getItem("gsat_theme")==="dark")document.documentElement.dataset.theme="dark";}catch(e){}</script>
+  <link rel="stylesheet" href="./css/style.css?v=20261220dark" />
 </head>
 <body>
   <div class="app-shell">
@@ -21,6 +22,7 @@
           <h1>學測英文訂正本</h1>
           <p class="subtitle">Vocabulary</p>
         </div>
+        <button class="btn btn-outline btn-sm theme-toggle" type="button" data-theme-toggle aria-label="切換深色模式">🌙 深色</button>
       </div>
       <div class="header-actions">
         <div class="header-row">
@@ -278,5 +280,6 @@
   <script src="./js/spotify.js?v=20261220e"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
   <script src="./js/app.js?v=20261220i"></script>
+  <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>
