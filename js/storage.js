@@ -347,5 +347,126 @@ window.VocabStore = (() => {
     return { deleted: true, stats: getStats() };
   }
 
-  return { init, getCards, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday };
+  /* 匯出備份：全部卡片（含紀錄/熟悉度）、今日活動計數、原圖（base64）。
+     不含 API Key。 */
+  async function exportBackup() {
+    const notes = await getNotes();
+    let activity = null;
+    let today = null;
+    try { activity = JSON.parse(localStorage.getItem(activityKey) || "null"); } catch { activity = null; }
+    try { today = JSON.parse(localStorage.getItem(todayKey) || "null"); } catch { today = null; }
+    return {
+      app: "english-pages-backup",
+      version: 1,
+      exported_at: new Date().toISOString(),
+      cards: getCards(),
+      activity,
+      today,
+      notes: notes.map((n) => ({
+        id: n.id, image_url: n.image_url, source_tag: n.source_tag,
+        card_count: n.card_count, created_at: n.created_at,
+      })),
+    };
+  }
+
+  /* 匯入備份（合併）：同單字以備份為準更新，現有沒重複的卡保留，
+     原圖還原到 IndexedDB。格式不對直接丟錯、什麼都不改。 */
+  async function importBackup(data) {
+    if (!data || typeof data !== "object" || !Array.isArray(data.cards)) {
+      throw new Error("這不是有效的備份檔");
+    }
+    const backupCards = data.cards.filter((c) => c && typeof c === "object" && String(c.term || "").trim());
+    if (!backupCards.length && data.cards.length) throw new Error("備份檔裡沒有有效單字卡");
+    const backupNotes = Array.isArray(data.notes)
+      ? data.notes.filter((n) => n && typeof n === "object" && n.image_url)
+      : [];
+
+    /* 原圖：id 沒撞或同圖就沿用，撞到不同圖就換新 id 並記對照 */
+    const existingNotes = await getNotes();
+    const noteById = new Map(existingNotes.map((n) => [Number(n.id), n]));
+    let maxNoteId = existingNotes.reduce((m, n) => Math.max(m, Number(n.id || 0)), 0);
+    const noteIdRemap = new Map();
+    const notesToPut = [];
+    for (const n of backupNotes) {
+      const oldId = Number(n.id || 0);
+      const clash = oldId ? noteById.get(oldId) : null;
+      let newId = oldId;
+      if (!oldId || (clash && clash.image_url !== n.image_url)) {
+        maxNoteId = Math.max(maxNoteId + 1, Date.now());
+        newId = maxNoteId;
+      }
+      if (oldId && newId !== oldId) noteIdRemap.set(oldId, newId);
+      notesToPut.push({
+        id: newId, owner: notesKey, image_url: n.image_url,
+        source_tag: n.source_tag || "未分類",
+        card_count: Number(n.card_count || 0),
+        created_at: n.created_at || new Date().toISOString(),
+      });
+      noteById.set(newId, notesToPut[notesToPut.length - 1]);
+    }
+
+    /* 卡片合併 */
+    const cards = getCards();
+    const normOf = (c) => (c.normalized_term || String(c.term || "").trim().toLowerCase().replace(/\s+/g, " "));
+    let maxId = cards.reduce((m, c) => Math.max(m, Number(c.id || 0)), 0);
+    const usedIds = new Set(cards.map((c) => Number(c.id)));
+    let added = 0;
+    let updated = 0;
+    for (const raw of backupCards) {
+      const card = JSON.parse(JSON.stringify(raw));
+      card.normalized_term = normOf(card);
+      if (Array.isArray(card.notes)) {
+        card.notes = card.notes.map((n) => (
+          n && noteIdRemap.has(Number(n.id)) ? { ...n, id: noteIdRemap.get(Number(n.id)) } : n
+        ));
+      }
+      const existing = cards.find((c) => normOf(c) === card.normalized_term);
+      if (existing) {
+        const keepId = existing.id;
+        Object.assign(existing, card, { id: keepId });
+        updated += 1;
+      } else {
+        if (!Number(card.id) || usedIds.has(Number(card.id))) {
+          maxId += 1;
+          card.id = maxId;
+        }
+        usedIds.add(Number(card.id));
+        maxId = Math.max(maxId, Number(card.id));
+        cards.unshift(card);
+        added += 1;
+      }
+    }
+
+    /* 先寫原圖，再寫卡片與今日計數 */
+    if (notesToPut.length) {
+      const db = await openImgDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("notes", "readwrite");
+        const store = tx.objectStore("notes");
+        notesToPut.forEach((n) => store.put(n));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    setCards(cards);
+
+    /* 今日計數：同一天才合併，取較大值避免倒退或重複加 */
+    if (data.activity && data.activity.date === localDateKey()) {
+      const cur = getActivityToday();
+      localStorage.setItem(activityKey, JSON.stringify({
+        date: localDateKey(),
+        swipe: Math.max(cur.swipe, Number(data.activity.swipe || 0)),
+        familiarity: Math.max(cur.familiarity, Number(data.activity.familiarity || 0)),
+        quiz: Math.max(cur.quiz, Number(data.activity.quiz || 0)),
+      }));
+    }
+    if (data.today && data.today.date === new Date().toISOString().slice(0, 10)) {
+      const count = Math.max(getReviewedToday(), Number(data.today.count || 0));
+      localStorage.setItem(todayKey, JSON.stringify({ date: data.today.date, count }));
+    }
+
+    return { added, updated, notes: notesToPut.length, stats: getStats() };
+  }
+
+  return { init, getCards, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, exportBackup, importBackup };
 })();

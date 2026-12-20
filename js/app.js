@@ -1183,6 +1183,52 @@ function closeModal() {
   $("imageModal").classList.add("hidden");
 }
 
+/* 匯出備份：下載 JSON（卡片、紀錄、今日計數、原圖；不含 API Key） */
+async function exportBackupFile() {
+  try {
+    const data = await VocabStore.exportBackup();
+    const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    a.href = url;
+    a.download = `english-pages-backup-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(`已匯出備份（${data.cards.length} 張卡、${data.notes.length} 張原圖）`);
+  } catch (err) {
+    showToast("匯出失敗：" + err.message);
+  }
+}
+
+/* 匯入備份：先確認再合併，同單字以備份為準，現有其他卡保留 */
+async function importBackupFile(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    showToast("匯入失敗：這不是有效的備份檔");
+    return;
+  }
+  if (!data || !Array.isArray(data.cards)) {
+    showToast("匯入失敗：這不是有效的備份檔");
+    return;
+  }
+  const noteCount = Array.isArray(data.notes) ? data.notes.length : 0;
+  if (!window.confirm(`匯入備份？\n備份裡有 ${data.cards.length} 張卡、${noteCount} 張原圖。\n同一個單字會以備份為準更新，現有其他卡不會被刪。`)) return;
+  try {
+    const r = await VocabStore.importBackup(data);
+    updateStatsUI(r.stats);
+    loadLibrary();
+    showToast(`匯入完成：新增 ${r.added} 張、更新 ${r.updated} 張、原圖 ${r.notes} 張`);
+  } catch (err) {
+    showToast("匯入失敗：" + err.message);
+  }
+}
+
 function bindEvents() {
   document.querySelectorAll(".nav-btn, .bottom-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -1222,6 +1268,12 @@ function bindEvents() {
     if (e.key === "Enter") generateCardFromWord("homeWordInput", "homeWordAddBtn");
   });
   if ($("statTodayCard")) $("statTodayCard").addEventListener("click", () => $("statTodayDetail")?.classList.toggle("hidden"));
+  if ($("exportBackupBtn")) $("exportBackupBtn").addEventListener("click", exportBackupFile);
+  if ($("importBackupInput")) $("importBackupInput").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (file) importBackupFile(file);
+  });
   $("searchInput").addEventListener("input", loadLibrary);
   $("libraryTagFilter").addEventListener("change", loadLibrary);
   if ($("libraryFamiliarityFilter")) $("libraryFamiliarityFilter").addEventListener("change", loadLibrary);
