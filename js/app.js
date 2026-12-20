@@ -1510,7 +1510,6 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   const guide = document.getElementById("spotifyGuide");
   const openGuide = () => guide?.classList.remove("hidden");
-  document.getElementById("spotifyGuideBtn")?.addEventListener("click", openGuide);
   document.getElementById("spotifyGuideClose")?.addEventListener("click", () => guide?.classList.add("hidden"));
   document.getElementById("spotifyCopyRedirect")?.addEventListener("click", async () => {
     const v = document.getElementById("spotifyRedirectUri")?.value || "";
