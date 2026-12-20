@@ -13,6 +13,8 @@ const state = {
   currentIndex: 0,
   isRevealed: false,
   markedRatings: {},
+  confusableCards: [],
+  confusableIndex: 0,
 };
 
 function escapeHtml(str) {
@@ -130,6 +132,8 @@ async function loadReviewCards() {
   }
 
   state.cards = cards;
+  state.confusableCards = cards.filter((c) => String(c.confusable_words || "").trim());
+  state.confusableIndex = 0;
   lastAutoSpokenSwipeKey = "";
   lastCountedSwipeKey = "";
   state.currentIndex = 0;
@@ -139,6 +143,7 @@ async function loadReviewCards() {
 
 function renderReviewStage() {
   if (state.mode === "swipe") { renderSwipeStage(); return; }
+  if (state.mode === "confusable") { renderConfusableStage(); return; }
   const stage = $("reviewStage");
   if (!state.cards.length || state.currentIndex >= state.cards.length) {
     stage.innerHTML = `
@@ -260,6 +265,88 @@ function renderReviewStage() {
 }
 
 
+
+/* 易混淆模式：一組一組翻卡對照，例句只顯示補充例句，不計次數 */
+function renderConfusableStage() {
+  const stage = $("reviewStage");
+  const deck = state.confusableCards;
+  if (!deck.length) {
+    stage.innerHTML = `
+      <div class="card review-card empty-state">
+        <p>目前沒有易混淆單字</p>
+        <span>有易混淆字的卡片會出現在這裡，可調整上方篩選條件。</span>
+      </div>`;
+    return;
+  }
+  if (state.confusableIndex >= deck.length) state.confusableIndex = 0;
+  const card = deck[state.confusableIndex];
+  const others = VocabStore.confusableOthers(card);
+  const all = VocabStore.getCards();
+  const flipHtml = (term, pos, meaning, example) => `
+    <div class="confusable-flip" onclick="if(Date.now()>=confusableSuppressClickUntil)this.classList.toggle('flipped')" role="button" aria-label="${escapeHtml(term)} 點一下翻面">
+      <div class="confusable-flip-inner">
+        <div class="confusable-face confusable-front">
+          <div class="confusable-term">${escapeHtml(term)}</div>
+          <div class="confusable-hint">點一下翻面</div>
+        </div>
+        <div class="confusable-face confusable-back">
+          ${meaning ? `<div class="confusable-meaning">${escapeHtml(meaning)}${pos ? ` <span class="confusable-pos">${escapeHtml(pos)}</span>` : ""}</div>` : (pos ? `<div class="confusable-pos">${escapeHtml(pos)}</div>` : "")}
+          ${example ? `<div class="confusable-example">${escapeHtml(example)}</div>` : ""}
+        </div>
+      </div>
+    </div>`;
+  const rightCols = others.length
+    ? others.map((e) => {
+        const found = all.find((c) => String(c.term || "").trim().toLowerCase() === e.term.toLowerCase());
+        return flipHtml(
+          e.term,
+          e.pos || (found ? found.pos : ""),
+          (found && found.meaning_zh) || e.meaning,
+          e.example || (found ? found.example_sentence || found.context_sentence || "" : "")
+        );
+      }).join("")
+    : flipHtml("—", "", "", "");
+  const diff = [card, ...others.map((e) => ({ term: e.term, meaning_zh: e.meaning }))]
+    .map((x) => `${x.term}${x.meaning_zh ? ` ${x.meaning_zh}` : ""}`).join(" vs. ");
+  stage.innerHTML = `
+    <div class="card review-card" id="confusableCard">
+      <div class="review-meta-row">
+        <span class="stamp stamp-basic">${state.confusableIndex + 1} / ${deck.length}</span>
+        <span class="hint">點卡片翻面，左右滑換組</span>
+      </div>
+      <div class="confusable-grid">
+        ${flipHtml(card.term, card.pos, card.meaning_zh, card.example_sentence || card.context_sentence || "")}
+        ${rightCols}
+      </div>
+      <div class="confusable-diff">${escapeHtml(diff)}</div>
+    </div>
+    <div class="swipe-nav">
+      <button class="btn btn-outline" type="button" onclick="confusableMove(-1)">← 上一組</button>
+      <span class="hint">${state.confusableIndex + 1} / ${deck.length}</span>
+      <button class="btn btn-primary" type="button" onclick="confusableMove(1)">下一組 →</button>
+    </div>`;
+  const el = $("confusableCard");
+  let startX = null;
+  el.addEventListener("touchstart", (e) => { startX = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (startX === null) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    startX = null;
+    if (Math.abs(dx) > 50) {
+      confusableSuppressClickUntil = Date.now() + 400;
+      window.confusableMove(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
+}
+
+let confusableSuppressClickUntil = 0;
+window.confusableMove = (dir) => {
+  const deck = state.confusableCards;
+  if (!deck.length) return;
+  state.confusableIndex = (state.confusableIndex + dir + deck.length) % deck.length;
+  renderReviewStage();
+};
+
 let swipeSuppressClickUntil = 0;
 let lastAutoSpokenSwipeKey = "";
 let lastCountedSwipeKey = "";
@@ -357,6 +444,7 @@ window.setReviewMode = (mode) => {
   if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
   $("modeSwipeBtn").classList.toggle("active", mode === "swipe");
   $("modeFamiliarityBtn").classList.toggle("active", mode === "familiarity");
+  $("modeConfusableBtn").classList.toggle("active", mode === "confusable");
   renderReviewStage();
 };
 
@@ -466,6 +554,11 @@ function closeNoteModal() {
 function setupKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (state.mode === "confusable" && state.confusableCards.length) {
+      if (e.key === "ArrowRight") { e.preventDefault(); window.confusableMove(1); return; }
+      if (e.key === "ArrowLeft") { e.preventDefault(); window.confusableMove(-1); return; }
+      return;
+    }
     if (state.mode === "swipe" && state.cards.length) {
       if (e.key === "ArrowRight") { e.preventDefault(); window.swipeMove(1); return; }
       if (e.key === "ArrowLeft") { e.preventDefault(); window.swipeMove(-1); return; }
@@ -497,6 +590,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("reloadReviewBtn").addEventListener("click", loadReviewCards);
   $("modeSwipeBtn").addEventListener("click", () => window.setReviewMode("swipe"));
   $("modeFamiliarityBtn").addEventListener("click", () => window.setReviewMode("familiarity"));
+  $("modeConfusableBtn").addEventListener("click", () => window.setReviewMode("confusable"));
   $("closeNoteModalBtn").addEventListener("click", closeNoteModal);
   $("closeNoteModalBackdrop").addEventListener("click", closeNoteModal);
   setupKeyboardShortcuts();
