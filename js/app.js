@@ -221,7 +221,7 @@ function switchTab(tabName) {
 
 function updateStatsUI(stats) {
   if (!stats) return;
-  $("statDue").textContent = stats.due_count ?? 0;
+  $("statDue").textContent = stats.unmarked_familiarity_count ?? 0;
   $("statTotal").textContent = stats.total_cards ?? 0;
   $("statHard").textContent = stats.studied_total_count ?? 0;
   $("statToday").textContent = stats.activity_today?.total ?? stats.reviewed_today ?? 0;

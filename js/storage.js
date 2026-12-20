@@ -103,10 +103,12 @@ window.VocabStore = (() => {
     let hardCount = 0;
     let studiedCount = 0;
     let masteredCount = 0;
+    let unmarkedFamiliarityCount = 0;
     const activityTotals = { swipe: 0, familiarity: 0, quiz: 0 };
     for (const c of cards) {
       if ((c.encounter_count || 1) >= 2 || c.last_rating === 1) hardCount += 1;
       if (c.last_rating === 3 || c.last_rating === 4) masteredCount += 1;
+      if (!c.last_rating && !Number(c.familiarity_count || 0)) unmarkedFamiliarityCount += 1;
       activityTotals.swipe += Number(c.swipe_count || 0);
       activityTotals.familiarity += Number(c.familiarity_count || 0);
       activityTotals.quiz += Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0);
@@ -121,6 +123,7 @@ window.VocabStore = (() => {
     return {
       total_cards: cards.length,
       due_count: cards.length,
+      unmarked_familiarity_count: unmarkedFamiliarityCount,
       mastered_count: masteredCount,
       hard_cards_count: hardCount,
       studied_total_count: studiedCount,
