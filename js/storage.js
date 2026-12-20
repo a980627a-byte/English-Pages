@@ -2,12 +2,14 @@ window.VocabStore = (() => {
   let currentKey = "gsat_vocab_cards_guest";
   let notesKey = "gsat_vocab_notes_guest";
   let todayKey = "gsat_vocab_today_guest";
+  let activityKey = "gsat_vocab_activity_guest";
 
   function init(email) {
     const safe = (email || "guest").trim().toLowerCase() || "guest";
     currentKey = `gsat_vocab_cards_${safe}`;
     notesKey = `gsat_vocab_notes_${safe}`;
     todayKey = `gsat_vocab_today_${safe}`;
+    activityKey = `gsat_vocab_activity_${safe}`;
     try {
       localStorage.removeItem(notesKey);
     } catch {
@@ -46,14 +48,67 @@ window.VocabStore = (() => {
     localStorage.setItem(todayKey, JSON.stringify({ date: today, count }));
   }
 
+  /* 每日活動計數（刷單字/熟悉度/測驗），用本地日期；舊 today 計數保留不動 */
+  function localDateKey(d = new Date()) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function getActivityToday() {
+    try {
+      const raw = localStorage.getItem(activityKey);
+      const data = raw ? JSON.parse(raw) : {};
+      if (data.date !== localDateKey()) return { swipe: 0, familiarity: 0, quiz: 0, total: 0 };
+      const swipe = Number(data.swipe || 0);
+      const familiarity = Number(data.familiarity || 0);
+      const quiz = Number(data.quiz || 0);
+      return { swipe, familiarity, quiz, total: swipe + familiarity + quiz };
+    } catch {
+      return { swipe: 0, familiarity: 0, quiz: 0, total: 0 };
+    }
+  }
+
+  function incActivityToday(type) {
+    const today = getActivityToday();
+    today[type] = Number(today[type] || 0) + 1;
+    localStorage.setItem(activityKey, JSON.stringify({
+      date: localDateKey(), swipe: today.swipe, familiarity: today.familiarity, quiz: today.quiz,
+    }));
+  }
+
+  function recordSwipe(id) {
+    const cards = getCards();
+    const card = cards.find((c) => Number(c.id) === Number(id));
+    if (!card) return;
+    card.swipe_count = Number(card.swipe_count || 0) + 1;
+    card.last_swipe_at = new Date().toISOString();
+    setCards(cards);
+    incActivityToday("swipe");
+  }
+
+  function recordQuiz(id, correct) {
+    const cards = getCards();
+    const card = cards.find((c) => Number(c.id) === Number(id));
+    if (!card) return;
+    if (correct) card.quiz_correct = Number(card.quiz_correct || 0) + 1;
+    else card.quiz_wrong = Number(card.quiz_wrong || 0) + 1;
+    card.last_quiz_at = new Date().toISOString();
+    setCards(cards);
+    incActivityToday("quiz");
+  }
+
   function getStats() {
     const cards = getCards();
     const tagsSet = new Set();
     let hardCount = 0;
     let masteredCount = 0;
+    const activityTotals = { swipe: 0, familiarity: 0, quiz: 0 };
     for (const c of cards) {
       if ((c.encounter_count || 1) >= 2 || c.last_rating === 1) hardCount += 1;
       if (c.last_rating === 3 || c.last_rating === 4) masteredCount += 1;
+      activityTotals.swipe += Number(c.swipe_count || 0);
+      activityTotals.familiarity += Number(c.familiarity_count || 0);
+      activityTotals.quiz += Number(c.quiz_correct || 0) + Number(c.quiz_wrong || 0);
       if (c.source_tags) {
         c.source_tags.split(",").forEach((t) => {
           const clean = t.trim();
@@ -66,7 +121,9 @@ window.VocabStore = (() => {
       due_count: cards.length,
       mastered_count: masteredCount,
       hard_cards_count: hardCount,
-      reviewed_today: getReviewedToday(),
+      reviewed_today: getActivityToday().total,
+      activity_today: getActivityToday(),
+      activity_totals: activityTotals,
       source_tags: Array.from(tagsSet),
     };
   }
@@ -141,6 +198,13 @@ window.VocabStore = (() => {
           encounter_count: 1,
           last_rating: null,
           last_reviewed_at: null,
+          swipe_count: 0,
+          familiarity_count: 0,
+          quiz_correct: 0,
+          quiz_wrong: 0,
+          last_swipe_at: null,
+          last_familiarity_at: null,
+          last_quiz_at: null,
           created_at: now,
           updated_at: now,
           notes: Array.isArray(item.notes) ? item.notes : [],
@@ -170,6 +234,12 @@ window.VocabStore = (() => {
       cards = cards.filter((c) => (c.encounter_count || 1) >= 2 || c.last_rating === 1);
     } else if (filter_mode === "essay") {
       cards = cards.filter((c) => Boolean(c.is_essay_vocab));
+    } else if (filter_mode === "no-swipe") {
+      cards = cards.filter((c) => !Number(c.swipe_count || 0));
+    } else if (filter_mode === "no-quiz") {
+      cards = cards.filter((c) => !Number(c.quiz_correct || 0) && !Number(c.quiz_wrong || 0));
+    } else if (filter_mode === "quiz-wrong") {
+      cards = cards.filter((c) => Number(c.quiz_wrong || 0) > 0);
     }
     if (familiarity === "unmarked") {
       cards = cards.filter((c) => !c.last_rating);
@@ -194,9 +264,12 @@ window.VocabStore = (() => {
     if (card) {
       card.last_rating = Number(rating);
       card.last_reviewed_at = new Date().toISOString();
+      card.familiarity_count = Number(card.familiarity_count || 0) + 1;
+      card.last_familiarity_at = card.last_reviewed_at;
       card.updated_at = card.last_reviewed_at;
       setCards(cards);
       incReviewedToday();
+      incActivityToday("familiarity");
     }
     return { card, stats: getStats() };
   }
@@ -271,5 +344,5 @@ window.VocabStore = (() => {
     return { deleted: true, stats: getStats() };
   }
 
-  return { init, getCards, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard };
+  return { init, getCards, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday };
 })();

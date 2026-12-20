@@ -40,11 +40,13 @@
         <span class="stat-label">高頻錯題</span>
         <strong id="statHard" class="stat-value ink-red">0</strong>
       </div>
-      <div class="stat-card">
+      <div class="stat-card" id="statTodayCard" style="cursor:pointer;" title="點看今日明細">
         <span class="stat-label">今日已背</span>
         <strong id="statToday" class="stat-value ink-green">0</strong>
+        <span id="statTodayDetail" class="hidden" style="display:block;font-size:0.8rem;color:var(--ink-muted);">刷 0・熟悉 0・測驗 0</span>
       </div>
     </section>
+    <p id="activityTotals" class="hint no-print" style="margin:4px 2px 0;">累計：刷 0・熟悉 0・測驗 0</p>
 
     <nav class="nav-tabs no-print" aria-label="主要功能">
       <button class="nav-btn active" data-tab="capture" type="button">拍照訂正</button>
@@ -149,6 +151,9 @@
               <button class="filter-chip" data-filter="due" type="button">待複習</button>
               <button class="filter-chip" data-filter="hard" type="button">高頻錯題</button>
               <button class="filter-chip" data-filter="essay" type="button">作文可用</button>
+              <button class="filter-chip" data-filter="no-swipe" type="button">沒刷過</button>
+              <button class="filter-chip" data-filter="no-quiz" type="button">沒測驗過</button>
+              <button class="filter-chip" data-filter="quiz-wrong" type="button">測驗錯過</button>
             </div>
             <div class="select-group">
 

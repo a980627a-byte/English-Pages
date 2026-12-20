@@ -130,6 +130,7 @@ async function loadReviewCards() {
 
   state.cards = cards;
   lastAutoSpokenSwipeKey = "";
+  lastCountedSwipeKey = "";
   state.currentIndex = 0;
   state.isRevealed = false;
   renderReviewStage();
@@ -260,6 +261,7 @@ function renderReviewStage() {
 
 let swipeSuppressClickUntil = 0;
 let lastAutoSpokenSwipeKey = "";
+let lastCountedSwipeKey = "";
 function maybeAutoSpeakSwipeCard(card) {
   if (!card || !card.term) return;
   const key = `${state.currentIndex}:${card.id ?? ""}:${card.term}`;
@@ -325,10 +327,23 @@ function renderSwipeStage() {
     renderReviewStage();
   });
   maybeAutoSpeakSwipeCard(card);
+  countSwipeAppearance(card);
+}
+
+/* 刷單字出現一次算一次：換張/重開/切回模式都算，翻面不算 */
+function countSwipeAppearance(card) {
+  if (!card) return;
+  const key = `${state.currentIndex}:${card.id ?? ""}`;
+  if (key === lastCountedSwipeKey) return;
+  lastCountedSwipeKey = key;
+  card.swipe_count = Number(card.swipe_count || 0) + 1;
+  card.last_swipe_at = new Date().toISOString();
+  VocabStore.recordSwipe(card.id);
 }
 
 window.swipeMove = (dir) => {
   if (!state.cards.length) return;
+  lastCountedSwipeKey = "";
   state.currentIndex = (state.currentIndex + dir + state.cards.length) % state.cards.length;
   state.isRevealed = false;
   renderReviewStage();
@@ -336,7 +351,7 @@ window.swipeMove = (dir) => {
 
 window.setReviewMode = (mode) => {
   state.mode = mode;
-  if (mode === "swipe") lastAutoSpokenSwipeKey = "";
+  if (mode === "swipe") { lastAutoSpokenSwipeKey = ""; lastCountedSwipeKey = ""; }
   state.isRevealed = false;
   if (state.currentIndex >= state.cards.length) state.currentIndex = 0;
   $("modeSwipeBtn").classList.toggle("active", mode === "swipe");
@@ -346,6 +361,7 @@ window.setReviewMode = (mode) => {
 
 window.restartReview = () => {
   lastAutoSpokenSwipeKey = "";
+  lastCountedSwipeKey = "";
   state.currentIndex = 0;
   state.isRevealed = false;
   renderReviewStage();

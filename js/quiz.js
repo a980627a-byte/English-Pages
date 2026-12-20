@@ -212,7 +212,9 @@ function renderQuiz() {
 function pickOption(k) {
   if (quiz.picked !== null) return;
   quiz.picked = k;
-  if (quiz.current.options[k].id === quiz.current.card.id) {
+  const correct = quiz.current.options[k].id === quiz.current.card.id;
+  VocabStore.recordQuiz(quiz.current.card.id, correct);
+  if (correct) {
     quiz.score += 1;
   } else {
     quiz.wrong.push(quiz.current.card);

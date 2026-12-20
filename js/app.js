@@ -224,7 +224,11 @@ function updateStatsUI(stats) {
   $("statDue").textContent = stats.due_count ?? 0;
   $("statTotal").textContent = stats.total_cards ?? 0;
   $("statHard").textContent = stats.hard_cards_count ?? 0;
-  $("statToday").textContent = stats.reviewed_today ?? 0;
+  $("statToday").textContent = stats.activity_today?.total ?? stats.reviewed_today ?? 0;
+  const at = stats.activity_today || { swipe: 0, familiarity: 0, quiz: 0 };
+  if ($("statTodayDetail")) $("statTodayDetail").textContent = `刷 ${at.swipe}・熟悉 ${at.familiarity}・測驗 ${at.quiz}`;
+  const tot = stats.activity_totals || { swipe: 0, familiarity: 0, quiz: 0 };
+  if ($("activityTotals")) $("activityTotals").textContent = `累計：刷 ${tot.swipe}・熟悉 ${tot.familiarity}・測驗 ${tot.quiz}`;
   $("reviewBadgeCount").textContent = stats.due_count ?? 0;
 
   const presetTags = ["歷屆學測", "北模/全模", "單字/雜誌", "段考錯題", "參考書"];
@@ -1047,6 +1051,12 @@ async function loadLibrary() {
   renderLibrary(cards);
 }
 
+function activityLineHtml(c) {
+  const dates = [c.last_swipe_at, c.last_familiarity_at, c.last_quiz_at].filter(Boolean).sort();
+  const last = dates.length ? dates[dates.length - 1].slice(0, 10) : "";
+  return `<div style="font-size:0.84rem;color:var(--ink-muted);">刷 ${Number(c.swipe_count || 0)}・熟悉 ${Number(c.familiarity_count || 0)}・測驗 對${Number(c.quiz_correct || 0)}錯${Number(c.quiz_wrong || 0)}${last ? `・最後 ${escapeHtml(last)}` : ""}</div>`;
+}
+
 function renderLibrary(cards) {
   state.libraryCardsMap.clear();
   cards.forEach((c) => state.libraryCardsMap.set(c.id, c));
@@ -1074,6 +1084,7 @@ function renderLibrary(cards) {
           )}</span>
         </div>
         <div style="font-weight:700;color:var(--navy);">${escapeHtml(c.meaning_zh)}</div>
+        ${activityLineHtml(c)}
         ${c.secondary_meaning ? `<div style="font-size:0.84rem;color:var(--amber);">熟詞僻義：${escapeHtml(c.secondary_meaning)}</div>` : ""}
         ${c.polysemy ? `<div style="font-size:0.84rem;">一字多義：${escapeHtml(c.polysemy)}</div>` : ""}
         ${c.word_family ? `<div style="font-size:0.84rem;">詞性家族：${escapeHtml(c.word_family)}</div>` : ""}
@@ -1210,6 +1221,7 @@ function bindEvents() {
   $("homeWordInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") generateCardFromWord("homeWordInput", "homeWordAddBtn");
   });
+  if ($("statTodayCard")) $("statTodayCard").addEventListener("click", () => $("statTodayDetail")?.classList.toggle("hidden"));
   $("searchInput").addEventListener("input", loadLibrary);
   $("libraryTagFilter").addEventListener("change", loadLibrary);
   if ($("libraryFamiliarityFilter")) $("libraryFamiliarityFilter").addEventListener("change", loadLibrary);
