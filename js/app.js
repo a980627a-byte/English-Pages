@@ -552,47 +552,201 @@ async function cropImageSections(dataUrl) {
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const isRateLimitErr = (err) => err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(err?.message || "");
 
-async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite") {
-  const candidateModels = [modelName];
-  let lastErr = "Gemini API 呼叫失敗";
-  for (const modelName of candidateModels) {
-    const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
-    });
-    const body = await gRes.json();
-    if (gRes.ok) {
-      const rawText = body.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-      return JSON.parse(rawText);
-    }
-    lastErr = body.error?.message || `HTTP ${gRes.status}`;
-    var lastStatus = gRes.status;
+
+/* ---------- Gemini JSON 共用處理：強制格式、壞掉修復、錯誤改白話 ---------- */
+const geminiStringSchema = { type: "STRING" };
+const geminiObjectSchema = (props) => ({ type: "OBJECT", properties: props });
+const GEMINI_SCHEMAS = {
+  extract: geminiObjectSchema({
+    summary: geminiStringSchema,
+    items: { type: "ARRAY", items: geminiObjectSchema({
+      term: geminiStringSchema, meaning_hint: geminiStringSchema, context_original: geminiStringSchema,
+    }) },
+  }),
+  verify: geminiObjectSchema({
+    suspicious: { type: "ARRAY", items: geminiStringSchema },
+  }),
+  card: geminiObjectSchema({
+    summary: geminiStringSchema,
+    items: { type: "ARRAY", items: geminiObjectSchema({
+      term: geminiStringSchema, base_term: geminiStringSchema, pos: geminiStringSchema,
+      phonetic: geminiStringSchema, meaning_zh: geminiStringSchema, handwritten_note: geminiStringSchema,
+      original_sentence: geminiStringSchema, example_sentence: geminiStringSchema,
+      cloze_sentence: geminiStringSchema, synonyms: geminiStringSchema, ceec_level: geminiStringSchema,
+      study_strategy: geminiStringSchema, secondary_meaning: geminiStringSchema, polysemy: geminiStringSchema,
+      word_family: geminiStringSchema, confusable_words: geminiStringSchema, collocations: geminiStringSchema,
+      is_essay_vocab: { type: "BOOLEAN" }, essay_template: geminiStringSchema,
+    }) },
+  }),
+  backfill: geminiObjectSchema({
+    items: { type: "ARRAY", items: geminiObjectSchema({
+      term: geminiStringSchema, base_term: geminiStringSchema, pos: geminiStringSchema,
+      phonetic: geminiStringSchema, meaning_zh: geminiStringSchema, original_sentence: geminiStringSchema,
+      example_sentence: geminiStringSchema, example_translation: geminiStringSchema,
+      collocations: geminiStringSchema, cloze_sentence: geminiStringSchema,
+      confusable_examples: { type: "ARRAY", items: geminiObjectSchema({
+        term: geminiStringSchema, example: geminiStringSchema,
+      }) },
+    }) },
+  }),
+};
+
+function friendlyGeminiError(err) {
+  const msg = String(err?.message || err || "");
+  if (err?.isBadJson || /JSON|double-quoted|Unexpected token|Unexpected end/i.test(msg)) {
+    return "AI 回傳格式壞掉，自動重試後還是失敗，請再試一次";
   }
-  const err = new Error(lastErr);
-  err.status = lastStatus;
+  if (err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(msg)) {
+    return "請求太頻繁或今天額度用完了，請稍等一下再試";
+  }
+  if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(msg)) {
+    return "API Key 不正確，請檢查貼上的 Key 有沒有多空格或少字";
+  }
+  if (err?.status === 503 || /503|overloaded|UNAVAILABLE|high demand/i.test(msg)) {
+    return "AI 目前太忙，請稍等一下再試";
+  }
+  if (/Failed to fetch|NetworkError|network/i.test(msg)) return "網路連線失敗，請檢查網路後再試";
+  if (err?.finishReason === "MAX_TOKENS") return "AI 回傳太長被截斷，請再試一次";
+  if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION") return "AI 沒有回傳內容，請換一張照片再試";
+  if (/[\u4e00-\u9fff]/.test(msg)) return msg;
+  return "AI 處理失敗，請再試一次";
+}
+
+/* 從可能壞掉的文字裡救回完整的 item 物件，救到幾張算幾張 */
+function salvageJsonItems(text) {
+  const items = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "{") { i++; continue; }
+    let depth = 0, inStr = false, esc = false, end = -1;
+    for (let j = i; j < text.length; j++) {
+      const c = text[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+      } else if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) { end = j; break; } }
+    }
+    if (end < 0) break;
+    try {
+      const obj = parseGeminiJsonText(text.slice(i, end + 1), true);
+      if (obj && typeof obj === "object" && obj.term) { items.push(obj); i = end + 1; continue; }
+    } catch (e) { /* 外層或這張壞了，往裡面找下一張 */ }
+    i++;
+  }
+  return items;
+}
+
+function parseGeminiJsonText(rawText, noSalvage = false) {
+  let text = String(rawText || "").trim()
+    .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  const firstObj = text.indexOf("{"), firstArr = text.indexOf("[");
+  const starts = [firstObj, firstArr].filter((x) => x >= 0);
+  if (starts.length) {
+    const start = Math.min(...starts);
+    const end = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
+    if (end > start) text = text.slice(start, end + 1);
+  }
+  const attempts = [
+    text,
+    text.replace(/,\s*([}\]])/g, "$1"), /* 尾逗號 */
+    text.replace(/,\s*([}\]])/g, "$1")
+      .replace(/([{,]\s*)'([A-Za-z_][\w]*)'\s*:/g, '$1"$2":') /* 單引號欄位名 */
+      .replace(/([{,]\s*)([A-Za-z_][\w]*)\s*:/g, '$1"$2":') /* 沒加引號的欄位名 */
+      .replace(/:\s*'([^']*)'/g, (m, v) => ': "' + v.replace(/"/g, '\\"') + '"'), /* 單引號值 */
+  ];
+  let lastErr = null;
+  for (const candidate of attempts) {
+    try { return JSON.parse(candidate); } catch (e) { lastErr = e; }
+  }
+  if (!noSalvage) {
+    const items = salvageJsonItems(text);
+    if (items.length) return { items };
+  }
+  const err = new Error("AI 回傳格式壞掉");
+  err.isBadJson = true;
+  err.cause = lastErr;
   throw err;
+}
+
+function geminiCandidateText(body) {
+  return body?.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+}
+
+async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
+  const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
+  let useSchema = !!schema;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let gRes, body;
+    try {
+      gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            ...(useSchema ? { responseSchema: schema } : {}),
+          },
+        }),
+      });
+      body = await gRes.json().catch(() => ({}));
+    } catch (e) {
+      lastErr = e;
+      break;
+    }
+    if (!gRes.ok) {
+      /* 模型不接受格式設定時，拿掉格式設定重試一次，不直接失敗 */
+      if (useSchema && gRes.status === 400 && !/API key/i.test(body.error?.message || "")) {
+        useSchema = false;
+        continue;
+      }
+      const err = new Error(body.error?.message || `HTTP ${gRes.status}`);
+      err.status = gRes.status;
+      throw err;
+    }
+    const finishReason = body.candidates?.[0]?.finishReason || "";
+    try {
+      return parseGeminiJsonText(geminiCandidateText(body) || "{}");
+    } catch (e) {
+      e.finishReason = finishReason;
+      lastErr = e;
+      /* 格式壞掉：允許重試的路徑（生成/手動/補齊）自動再請求一次 */
+      if (opts.retryOnBadJson && attempt < 2) continue;
+      throw e;
+    }
+  }
+  throw lastErr || new Error("Gemini API 呼叫失敗");
 }
 
 /* 串流生成：邊收邊把完整的 item 物件解析出來，逐張回呼顯示 */
 async function callGeminiJsonStream(apiKey, parts, onItem) {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
+  const doFetch = (useSchema) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       contents: [{ parts }],
-      generationConfig: { responseMimeType: "application/json" },
+      generationConfig: {
+        responseMimeType: "application/json",
+        ...(useSchema ? { responseSchema: GEMINI_SCHEMAS.card } : {}),
+      },
     }),
   });
+  let res = await doFetch(true);
+  if (!res.ok && res.status === 400) {
+    const body = await res.clone().json().catch(() => ({}));
+    if (!/API key/i.test(body.error?.message || "")) res = await doFetch(false);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
     throw err;
   }
+  let finishReason = "";
   let buf = "";
   let scanPos = 0;
   let emitted = 0;
@@ -615,18 +769,19 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
       }
       if (end < 0) break; /* 物件還沒收完，等下一段 */
       try {
-        const obj = JSON.parse(buf.slice(i, end + 1));
+        const obj = parseGeminiJsonText(buf.slice(i, end + 1), true);
         if (obj && obj.term) { emitted++; onItem(obj); }
-      } catch (e) { /* 不是完整 item，跳過 */ }
+      } catch (e) { /* 這張格式壞了，跳過，之後逐張補生成 */ }
       i = end + 1;
       scanPos = i;
     }
   };
   if (!res.body?.getReader) {
     const body = await res.json();
-    buf = body.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+    finishReason = body.candidates?.[0]?.finishReason || "";
+    buf = geminiCandidateText(body);
     scanItems();
-    return emitted;
+    return { emitted, finishReason };
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -644,13 +799,14 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
       if (!payload || payload === "[DONE]") continue;
       try {
         const chunk = JSON.parse(payload);
-        buf += chunk.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+        if (chunk.candidates?.[0]?.finishReason) finishReason = chunk.candidates[0].finishReason;
+        buf += geminiCandidateText(chunk);
       } catch (e) { /* 忽略壞掉的 chunk */ }
     }
     scanItems();
   }
   scanItems();
-  return emitted;
+  return { emitted, finishReason };
 }
 
 async function runExtraction() {
@@ -890,7 +1046,7 @@ ${jsonTail}`;
         ...(verifyCrops.length
           ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
           : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
-      ]).then((data) => {
+      ], "gemini-3.5-flash-lite", { schema: "verify" }).then((data) => {
         const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
         const uids = [];
         for (const name of bad) {
@@ -944,33 +1100,47 @@ ${jsonTail}`;
     } catch (err) {
       streamErr = err;
     }
-    /* 串流結束後檢查還沒填的卡，自動補生成剩下的，不留空白 */
+    /* 串流結束後檢查還沒填的卡：先整批補一次，還缺就逐張補，
+       已生成好的保留，壞一張不會整批失敗 */
     const missingTerms = () => terms.filter((t, ti) =>
       state.extractedItems.some((x) => x._pending && x._uid === ti));
-    for (let attempt = 0; attempt < 2 && missingTerms().length; attempt++) {
+    if (missingTerms().length) {
       const missing = missingTerms();
-      const waitMs = attempt === 0
-        ? (isRateLimitErr(streamErr) ? 8000 : 2000)
-        : (isRateLimitErr(streamErr) ? 8000 : 4000);
       progress.note(isRateLimitErr(streamErr)
         ? `請求太頻繁，等待後補生成剩餘 ${missing.length} 張…`
         : `補生成剩餘 ${missing.length} 張卡片中…`);
-      await sleepMs(waitMs);
+      await sleepMs(isRateLimitErr(streamErr) ? 8000 : 2000);
       progress.note("");
       progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中`, 15);
       try {
-        const data = await callGeminiJson(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(missing) }]);
+        const data = await callGeminiJson(apiKey,
+          [{ text: cardRules + "\n輸入清單：" + JSON.stringify(missing) }],
+          "gemini-3.5-flash-lite", { schema: "card" });
         for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
         streamErr = missingTerms().length ? new Error("生成結果不完整") : null;
       } catch (err) {
         streamErr = err;
       }
     }
+    for (let round = 0; round < 2 && missingTerms().length; round++) {
+      for (const term of missingTerms()) {
+        progress.phase(`第二段：逐張補生成「${term.term}」中`, 15);
+        try {
+          const data = await callGeminiJson(apiKey,
+            [{ text: cardRules + "\n輸入清單：" + JSON.stringify([term]) }],
+            "gemini-3.5-flash-lite", { schema: "card", retryOnBadJson: true });
+          for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
+          if (!missingTerms().some((t) => t.term === term.term)) streamErr = null;
+        } catch (err) {
+          streamErr = err;
+          if (isRateLimitErr(err)) await sleepMs(8000);
+        }
+      }
+      if (missingTerms().length && round === 0) await sleepMs(3000);
+    }
     if (missingTerms().length) {
       failedBatches = 1;
-      lastGenErr = isRateLimitErr(streamErr)
-        ? "請求太頻繁（額度上限），請稍等一分鐘再試"
-        : (streamErr?.message || "生成結果不完整");
+      lastGenErr = friendlyGeminiError(streamErr);
       state.extractedItems.forEach((cur, idx) => {
         if (cur._pending) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(idx); }
       });
@@ -981,7 +1151,7 @@ ${jsonTail}`;
     showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
-    showToast("辨識錯誤：" + err.message);
+    showToast("辨識錯誤：" + friendlyGeminiError(err));
   } finally {
     btn.disabled = false;
     btn.textContent = "開始辨識單字與考點";
@@ -1074,28 +1244,8 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
    - \`synonyms\`：列出同義字，請務必依「英文 詞性 中文」順序（例如 \`adjust (v.) 調整；accommodate (v.) 適應\`）。
    - \`is_essay_vocab\` 與 \`essay_template\`：若該字適合作文高級替換（如 deteriorate, substantially, attribute...to），設 \`is_essay_vocab=true\` 並提供一句可直接背誦的作文高分例句，**必須附上完整中文翻譯**（格式：\`英文作文例句（中文翻譯）\`）。
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
-    const candidateModels = ["gemini-3.5-flash-lite"];
-    let gData = null;
-    let lastErr = "Gemini API 呼叫失敗";
-    for (const modelName of candidateModels) {
-      const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: { responseMimeType: "application/json" },
-        }),
-      });
-      const body = await gRes.json();
-      if (gRes.ok) {
-        gData = body;
-        break;
-      }
-      lastErr = body.error?.message || `HTTP ${gRes.status}`;
-    }
-    if (!gData) throw new Error(lastErr);
-    const rawText = gData.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    const data = JSON.parse(rawText);
+    const data = await callGeminiJson(apiKey, [{ text: promptText }],
+      "gemini-3.5-flash-lite", { schema: "card", retryOnBadJson: true });
     const items = (data.items || []).map((item) => applyCeecLevel({ ...item, term: fixVerbBaseTerm(item.term, item.pos), _selected: true }));
     if (!items.length) throw new Error("生成不到這個單字，請檢查拼字");
     state.currentImageDataUrl = "";
@@ -1112,7 +1262,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     showToast(`已生成 ${items.length} 張單字卡，請核對後存入`);
   } catch (err) {
     progress.fail();
-    showToast("生成錯誤：" + err.message);
+    showToast("生成錯誤：" + friendlyGeminiError(err));
   } finally {
     btn.disabled = false;
     btn.textContent = "加入";
@@ -1228,15 +1378,33 @@ async function runBackfill() {
       let items = null, lastErr = null;
       for (let attempt = 0; attempt < 2 && !items; attempt++) {
         try {
-          const data = await callGeminiJson(apiKey, [{ text: prompt }]);
+          const data = await callGeminiJson(apiKey, [{ text: prompt }],
+            "gemini-3.5-flash-lite", { schema: "backfill" });
           items = Array.isArray(data) ? data : (data.items || data.cards || data.results || []); if (!Array.isArray(items)) items = [];
+          if (!items.length) items = null;
         } catch (err) {
           lastErr = err;
           if (attempt === 0) await sleepMs(isRateLimitErr(err) ? 20000 : 4000);
         }
       }
+      if (!items) {
+        /* 整批失敗改逐張補，救一張算一張 */
+        items = [];
+        for (let ci = 0; ci < batch.length; ci++) {
+          try {
+            const singlePrompt = prompt.replace(JSON.stringify(input), JSON.stringify([input[ci]]));
+            const data = await callGeminiJson(apiKey, [{ text: singlePrompt }],
+              "gemini-3.5-flash-lite", { schema: "backfill", retryOnBadJson: true });
+            const got = Array.isArray(data) ? data : (data.items || []);
+            if (got.length) items.push(...got);
+          } catch (err) {
+            lastErr = err;
+            if (isRateLimitErr(err)) await sleepMs(20000);
+          }
+        }
+      }
       if (!items || !items.length) {
-        lastFailReason = lastErr ? lastErr.message : "AI 沒有回傳內容";
+        lastFailReason = lastErr ? friendlyGeminiError(lastErr) : "AI 沒有回傳內容";
         failedCards += batch.length;
         doneCards += batch.length;
         setStatus();
@@ -1259,8 +1427,8 @@ async function runBackfill() {
     loadLibrary();
   } catch (err) {
     progress.fail();
-    if (status) status.textContent = "補齊失敗：" + err.message;
-    showToast("補齊失敗：" + err.message);
+    if (status) status.textContent = "補齊失敗：" + friendlyGeminiError(err);
+    showToast("補齊失敗：" + friendlyGeminiError(err));
   } finally {
     backfillRunning = false;
     if (btn) btn.disabled = false;
