@@ -1525,7 +1525,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const toggle = document.getElementById("spotifyResumeToggle");
   if (!btn || !toggle || !window.SpotifyResume) return;
   const refresh = () => {
-    btn.textContent = SpotifyResume.connected() ? "Spotify 已連結" : "連結 Spotify";
+    const label = document.getElementById("spotifyConnectLabel");
+    if (label) label.textContent = SpotifyResume.connected() ? "已連結" : "連結 Spotify";
     toggle.checked = SpotifyResume.enabled();
   };
   const guide = document.getElementById("spotifyGuide");
@@ -1552,11 +1553,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!SpotifyResume.clientId()) { showToast("先把 Client ID 貼在上面"); return; }
     SpotifyResume.connect();
   });
-  btn.addEventListener("click", () => {
-    if (SpotifyResume.connected()) return;
-    if (!SpotifyResume.clientId()) { openGuide(); return; }
-    SpotifyResume.connect();
-  });
+  btn.addEventListener("click", () => { openGuide(); });
   toggle.addEventListener("change", () => SpotifyResume.setEnabled(toggle.checked));
   refresh();
 })();
