@@ -195,28 +195,27 @@ const SpotifyResume = (() => {
     while (loopId === resumeLoopId && enabled() && connected() && Date.now() < deadline) {
       if (speechBusy()) {
         deadline = Math.min(hardDeadline, Date.now() + 45000);
-        await wait(500);
+        await wait(300);
         continue;
       }
       await resumeOnce();
       if (loopId !== resumeLoopId) return;
-      await wait(900);
+      await wait(300);
       const first = await playerState();
       if (first && first.playing && first.deviceActive && first.progress !== null) {
-        await wait(800);
+        await wait(300);
         if (loopId !== resumeLoopId) return;
         if (speechBusy()) continue;
         const second = await playerState();
         const advanced = second && second.playing && second.deviceActive && (
           second.trackId !== first.trackId ||
-          (second.progress !== null && second.progress - first.progress >= 300)
+          (second.progress !== null && second.progress - first.progress >= 150)
         );
         if (advanced) {
           lastPlayingAt = Date.now();
           return;
         }
       }
-      await wait(700);
     }
   }
 
