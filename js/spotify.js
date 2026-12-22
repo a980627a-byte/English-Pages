@@ -10,7 +10,6 @@ const SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state";
 const SpotifyResume = (() => {
   let wasPlaying = false;
   let lastPlayingAt = 0;
-  let resumeLoopId = 0;
 
   function enabled() {
     return localStorage.getItem("spotify_resume_enabled") !== "0";
@@ -104,70 +103,17 @@ const SpotifyResume = (() => {
     }
   }
 
-  async function api(path, method = "GET", body) {
+  async function api(path, method = "GET") {
     const token = await accessToken();
     if (!token) return null;
     return fetch(`https://api.spotify.com/v1${path}`, {
       method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      headers: { Authorization: `Bearer ${token}` },
     });
   }
 
-  async function playerState() {
-    try {
-      const res = await api("/me/player");
-      if (!res || res.status === 204 || !res.ok) return null;
-      const data = await res.json();
-      return {
-        playing: Boolean(data.is_playing),
-        progress: typeof data.progress_ms === "number" ? data.progress_ms : null,
-        trackId: data.item && data.item.id ? data.item.id : "",
-        deviceActive: data.device ? data.device.is_active !== false : true,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  // 送一次續播。長朗讀把 Spotify 打斷太久時，裝置可能變成非作用中，
-  // 直接 play 會失敗（沒有作用中裝置），這時改把播放轉回那台裝置並播放。
-  async function resumeOnce() {
-    try {
-      const res = await api("/me/player/play", "PUT");
-      if (res && (res.ok || res.status === 204)) return true;
-    } catch {}
-    try {
-      const res = await api("/me/player/devices");
-      if (!res || !res.ok) return false;
-      const data = await res.json();
-      const devices = (data.devices || []).filter((d) => d.id && !d.is_restricted);
-      const device = devices.find((d) => d.is_active) || devices[0];
-      if (!device) return false;
-      const transfer = await api("/me/player", "PUT", {
-        device_ids: [device.id],
-        play: true,
-      });
-      return Boolean(transfer && (transfer.ok || transfer.status === 204));
-    } catch {
-      return false;
-    }
-  }
-
-  function speechBusy() {
-    return Boolean(
-      window.speechSynthesis &&
-      (window.speechSynthesis.speaking || window.speechSynthesis.pending)
-    );
-  }
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
   // 朗讀開始前呼叫：記住是否正在播放
   async function beforeSpeech() {
-    resumeLoopId += 1; // 新朗讀開始，停掉上一輪的續播重試
     if (!enabled() || !connected()) { wasPlaying = false; return; }
     // 剛續播還沒恢復時，短時間內先沿用「有在播」的判斷，避免點太快被誤判
     if (Date.now() - lastPlayingAt < 15000) { wasPlaying = true; return; }
@@ -181,49 +127,22 @@ const SpotifyResume = (() => {
     } catch {}
   }
 
-  // 朗讀結束後呼叫：原本有在播才續播，一直重送直到真的播出來才停。
-  // 不能只看 is_playing：長朗讀打斷音樂後，Spotify 雲端常還顯示播放中、
-  // 但手機其實沒聲音，舊版一看「播放中」就停手，音樂就消失了。
-  // 所以每次都先真的送續播，再確認播放進度有往前走，才算成功。
-  // 若朗讀其實還沒唸完（結束事件太早觸發），先等它唸完再送，不提早放棄。
+  // 朗讀結束後呼叫：原本有在播才續播
   async function afterSpeech() {
     if (!enabled() || !connected() || !wasPlaying) return;
     wasPlaying = false;
-    const loopId = ++resumeLoopId;
-    const hardDeadline = Date.now() + 180000;
-    let deadline = Date.now() + 45000;
-    while (loopId === resumeLoopId && enabled() && connected() && Date.now() < deadline) {
-      if (speechBusy()) {
-        deadline = Math.min(hardDeadline, Date.now() + 45000);
-        await wait(500);
-        continue;
-      }
-      await resumeOnce();
-      if (loopId !== resumeLoopId) return;
-      await wait(900);
-      const first = await playerState();
-      if (first && first.playing && first.deviceActive && first.progress !== null) {
-        await wait(800);
-        if (loopId !== resumeLoopId) return;
-        if (speechBusy()) continue;
-        const second = await playerState();
-        const advanced = second && second.playing && second.deviceActive && (
-          second.trackId !== first.trackId ||
-          (second.progress !== null && second.progress - first.progress >= 300)
-        );
-        if (advanced) {
-          lastPlayingAt = Date.now();
-          return;
-        }
-      }
-      await wait(700);
-    }
+    lastPlayingAt = Date.now();
+    try {
+      await api("/me/player/play", "PUT");
+    } catch {}
+    // 保險補送一次，避免指令送到時 Spotify 還沒準備好被吃掉
+    setTimeout(() => { api("/me/player/play", "PUT").catch(() => {}); }, 1000);
   }
 
   // 朗讀一開始就先送續播指令排隊，唸完音樂馬上接回來
   async function resumeEarly() {
     if (!enabled() || !connected() || !wasPlaying) return;
-    await resumeOnce();
+    try { await api("/me/player/play", "PUT"); } catch {}
   }
 
   return { enabled, setEnabled, connected, connect, handleCallback, beforeSpeech, afterSpeech, resumeEarly, clientId: spotifyClientId };

@@ -234,7 +234,17 @@ window.startNewRound = async (mode) => {
   renderReviewStage();
 };
 
+function syncStarredEntry() {
+  const btn = $("starredEntryBtn");
+  if (!btn) return;
+  const active = $("reviewSourceFilter").value === "starred";
+  btn.style.background = active ? "#fff3d6" : "";
+  btn.style.borderColor = active ? "#f0a500" : "";
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+}
+
 async function loadReviewCards() {
+  syncStarredEntry();
   const source = $("reviewSourceFilter").value;
   const tag = $("reviewTagFilter").value;
   const famFilter = $("reviewFamiliarityFilter").value;
@@ -776,6 +786,11 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) syncA
 document.addEventListener("DOMContentLoaded", async () => {
   VocabStore.init("guest");
   $("reviewSourceFilter").addEventListener("change", loadReviewCards);
+  $("starredEntryBtn").addEventListener("click", () => {
+    const sel = $("reviewSourceFilter");
+    sel.value = sel.value === "starred" ? "all" : "starred";
+    loadReviewCards();
+  });
   $("reviewTagFilter").addEventListener("change", loadReviewCards);
   $("reviewFamiliarityFilter").addEventListener("change", loadReviewCards);
   $("reloadReviewBtn").addEventListener("click", () => window.startNewRound(state.mode));
