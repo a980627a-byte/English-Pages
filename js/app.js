@@ -180,7 +180,7 @@ async function waitSpotifyCheck() {
   ]);
 }
 if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
-// 估計朗讀長度，在結束前約 0.5 秒先送續播，讓 iOS 音樂淡入被最後幾個字蓋住
+// 估計朗讀長度，在結束前約 1 秒先送續播，讓 iOS 音樂淡入被最後幾個字蓋住
 function scheduleResumeEarly(token, list) {
   if (!window.SpotifyResume) return;
   const estMs = list.reduce((sum, u) => {
@@ -191,7 +191,7 @@ function scheduleResumeEarly(token, list) {
   }, 0);
   setTimeout(() => {
     if (token === speakToken && window.SpotifyResume) SpotifyResume.resumeEarly();
-  }, Math.max(0, Math.max(600, estMs) - 500));
+  }, Math.max(0, Math.max(600, estMs) - 1000));
 }
 async function speakUtterances(list) {
   const token = ++speakToken;
