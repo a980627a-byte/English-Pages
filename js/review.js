@@ -239,7 +239,7 @@ function syncStarredEntry() {
   if (!btn) return;
   const active = $("reviewSourceFilter").value === "starred";
   btn.style.background = active ? "#fff3d6" : "";
-  btn.style.borderColor = active ? "#f0a500" : "";
+  btn.style.borderColor = active ? "#e8a100" : "";
   btn.setAttribute("aria-pressed", active ? "true" : "false");
 }
 
