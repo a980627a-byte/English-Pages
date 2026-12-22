@@ -10,6 +10,7 @@ const SPOTIFY_SCOPES = "user-read-playback-state user-modify-playback-state";
 const SpotifyResume = (() => {
   let wasPlaying = false;
   let lastPlayingAt = 0;
+  let resumeLoopId = 0;
 
   function enabled() {
     return localStorage.getItem("spotify_resume_enabled") !== "0";
@@ -112,8 +113,20 @@ const SpotifyResume = (() => {
     });
   }
 
+  async function isPlaying() {
+    try {
+      const res = await api("/me/player");
+      if (!res || res.status === 204 || !res.ok) return false;
+      const data = await res.json();
+      return Boolean(data.is_playing);
+    } catch {
+      return false;
+    }
+  }
+
   // 朗讀開始前呼叫：記住是否正在播放
   async function beforeSpeech() {
+    resumeLoopId += 1; // 新朗讀開始，停掉上一輪的續播重試
     if (!enabled() || !connected()) { wasPlaying = false; return; }
     // 剛續播還沒恢復時，短時間內先沿用「有在播」的判斷，避免點太快被誤判
     if (Date.now() - lastPlayingAt < 15000) { wasPlaying = true; return; }
@@ -127,16 +140,23 @@ const SpotifyResume = (() => {
     } catch {}
   }
 
-  // 朗讀結束後呼叫：原本有在播才續播
+  // 朗讀結束後呼叫：原本有在播才續播。提早送的指令若被長朗讀吃掉，
+  // 就一直檢查、沒播就再送，直到真的播出來才停（短朗讀播了就直接停）。
   async function afterSpeech() {
     if (!enabled() || !connected() || !wasPlaying) return;
     wasPlaying = false;
-    lastPlayingAt = Date.now();
-    try {
-      await api("/me/player/play", "PUT");
-    } catch {}
-    // 保險補送一次，避免指令送到時 Spotify 還沒準備好被吃掉
-    setTimeout(() => { api("/me/player/play", "PUT").catch(() => {}); }, 1000);
+    const loopId = ++resumeLoopId;
+    const deadline = Date.now() + 30000;
+    while (loopId === resumeLoopId && enabled() && connected() && Date.now() < deadline) {
+      if (await isPlaying()) {
+        lastPlayingAt = Date.now();
+        return;
+      }
+      if (loopId !== resumeLoopId) return;
+      try { await api("/me/player/play", "PUT"); } catch {}
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    if (loopId === resumeLoopId && await isPlaying()) lastPlayingAt = Date.now();
   }
 
   // 朗讀一開始就先送續播指令排隊，唸完音樂馬上接回來
