@@ -9,6 +9,7 @@ const state = {
   verifyDone: false, // 核對請求是否已成功完成（失敗/跳過不顯示核對結論）
   extractSummaryBase: "",
   captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
+  extractModel: "auto", // auto 或指定抓字模型 id
   libraryFilter: "all",
   libraryCardsMap: new Map(),
   notesMap: new Map(),
@@ -591,25 +592,93 @@ const GEMINI_SCHEMAS = {
   }),
 };
 
+/* ---------- 模型資訊、今日請求計數（本機估算）、失敗原因 ---------- */
+const MODEL_INFO = {
+  "gemini-4-hydrogen": { label: "Gemini 4 Hydrogen", short: "Hydrogen", strength: "最準", dailyLimit: 20 },
+  "gemini-3.8-flash": { label: "Gemini 3.8 Flash", short: "3.8 Flash", strength: "次準", dailyLimit: 20 },
+  "gemini-3.5-flash-lite": { label: "Gemini 3.5 Flash Lite", short: "Lite", strength: "額度最多（生成也用它）", dailyLimit: 500 },
+};
+const modelLabel = (id) => MODEL_INFO[id]?.label || id || "AI";
+/* Google 免費額度以太平洋時間午夜重置，計數日期跟著太平洋走 */
+function pacificDateKey() {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  } catch (e) { return new Date().toISOString().slice(0, 10); }
+}
+function keyFingerprint(apiKey) {
+  const k = String(apiKey || "");
+  let h = 0;
+  for (let i = 0; i < k.length; i++) h = ((h << 5) - h + k.charCodeAt(i)) | 0;
+  return k ? String(h) : "";
+}
+function loadModelUsage(apiKey) {
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem("gsat_model_usage") || "null"); } catch (e) { data = null; }
+  const today = pacificDateKey();
+  const fp = apiKey ? keyFingerprint(apiKey) : (data?.keyFp || "");
+  if (!data || data.date !== today || (apiKey && data.keyFp && data.keyFp !== fp)) {
+    data = { date: today, keyFp: fp, counts: {} };
+  }
+  if (apiKey && !data.keyFp) data.keyFp = fp;
+  return data;
+}
+function countModelRequest(modelId, apiKey) {
+  if (!MODEL_INFO[modelId]) return;
+  const data = loadModelUsage(apiKey);
+  data.counts[modelId] = (data.counts[modelId] || 0) + 1;
+  try { localStorage.setItem("gsat_model_usage", JSON.stringify(data)); } catch (e) { /* 存不了就只顯示 */ }
+  renderModelUsage();
+}
+function renderModelUsage() {
+  const el = $("modelUsage");
+  if (!el) return;
+  const data = loadModelUsage("");
+  const lines = Object.entries(MODEL_INFO).map(([id, info]) => {
+    const used = data.counts[id] || 0;
+    const left = Math.max(0, info.dailyLimit - used);
+    const warn = left <= 0 ? "（今天額度可能用完了）" : "";
+    return `${info.label}（${info.strength}）：今天已用 ${used}／${info.dailyLimit} 次，剩約 ${left} 次${warn}`;
+  });
+  el.innerHTML = lines.join("<br>")
+    + "<br>次數是這支手機自己算的估算（抓字、生成、核對、補齊都算），換 Key 或在別的地方用過同一把 Key，實際額度可能不同。額度每天太平洋時間午夜重置（台灣下午 3–4 點）。";
+}
+const isFatalKeyErr = (err) => /API key not valid|API_KEY_INVALID|invalid api key|API key expired/i.test(String(err?.message || "") + " " + String(err?.code || ""));
 function friendlyGeminiError(err) {
   const msg = String(err?.message || err || "");
+  const detail = msg + " " + String(err?.code || "") + " " + String(err?.details || "");
+  const who = err?.model ? `${modelLabel(err.model)}：` : "";
+  if (err?.isDetailedList) return msg;
   if (err?.isBadJson || /JSON|double-quoted|Unexpected token|Unexpected end/i.test(msg)) {
-    return "AI 回傳格式壞掉，自動重試後還是失敗，請再試一次";
+    return `${who}AI 回傳格式壞掉，自動重試後還是失敗。下一步：再按一次辨識；一直失敗就換一個抓字模型或換一張照片。`;
   }
-  if (err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(msg)) {
-    return "請求太頻繁或今天額度用完了，請稍等一下再試";
+  if (isFatalKeyErr(err)) {
+    return `${who}API Key 不正確或已失效，換模型也沒用，所以沒有繼續浪費額度。下一步：檢查上方 Key 有沒有多空格、少字，或按「換成我自己的 Key」重新領一把貼上。`;
   }
-  if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(msg)) {
-    return "API Key 不正確，請檢查貼上的 Key 有沒有多空格或少字";
+  if (err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(detail)) {
+    if (/PerMinute|per minute|RATE_LIMIT/i.test(detail) && !/PerDay|per day/i.test(detail)) {
+      return `${who}請求太頻繁（每分鐘上限），不是今天額度用完。下一步：等 1 分鐘再試，或改用自動／其他模型。`;
+    }
+    return `${who}今天的免費額度用完了（或請求太頻繁）。下一步：改用自動或其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。`;
   }
-  if (err?.status === 503 || /503|overloaded|UNAVAILABLE|high demand/i.test(msg)) {
-    return "AI 目前太忙，請稍等一下再試";
+  if (err?.status === 404 || /not found|NOT_FOUND|not supported|is not available/i.test(detail)) {
+    return `${who}這個模型對你的 API Key／專案沒有開通或已下架。下一步：改選「自動」或其他模型；想用這個模型，要到 Google AI Studio 確認專案有開通。`;
   }
-  if (/Failed to fetch|NetworkError|network/i.test(msg)) return "網路連線失敗，請檢查網路後再試";
-  if (err?.finishReason === "MAX_TOKENS") return "AI 回傳太長被截斷，請再試一次";
-  if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION") return "AI 沒有回傳內容，請換一張照片再試";
-  if (/[\u4e00-\u9fff]/.test(msg)) return msg;
-  return "AI 處理失敗，請再試一次";
+  if (err?.status === 403 || /PERMISSION_DENIED|permission|API has not been used|disabled|restricted/i.test(detail)) {
+    return `${who}API Key 權限不足（專案沒啟用 Gemini API，或 Key 被限制用途）。下一步：到 Google AI Studio 重新領一把 Key 貼上，或檢查專案設定。`;
+  }
+  if (err?.status === 400 || /INVALID_ARGUMENT/i.test(detail)) {
+    return `${who}Google 拒絕了這次請求（照片太大、格式不支援，或請求內容有問題）。下一步：換一張較清楚、較小的照片再試；一直失敗請把這句話截圖回報。`;
+  }
+  if (err?.status === 500 || err?.status === 503 || /503|overloaded|UNAVAILABLE|high demand|INTERNAL/i.test(detail)) {
+    return `${who}Google 伺服器目前太忙或暫時故障，不是你的問題。下一步：等一下再試，或改用自動／其他模型。`;
+  }
+  if (/Failed to fetch|NetworkError|network|Load failed/i.test(msg)) {
+    return `${who}網路連線失敗，請求沒有送到 Google（這次不算額度）。下一步：檢查網路後再試。`;
+  }
+  if (err?.finishReason === "MAX_TOKENS") return `${who}AI 回傳太長被截斷。下一步：照片分開一張一張辨識，或再試一次。`;
+  if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION") return `${who}AI 沒有回傳內容（被安全機制擋下）。下一步：換一張照片再試。`;
+  if (/[\u4e00-\u9fff]/.test(msg)) return who && !msg.startsWith(who) ? who + msg : msg;
+  return `${who}AI 處理失敗（Google 沒有給明確原因${err?.status ? `，錯誤碼 ${err.status}` : ""}）。下一步：再試一次，或改用自動／其他模型。`;
 }
 
 /* 從可能壞掉的文字裡救回完整的 item 物件，救到幾張算幾張 */
@@ -681,6 +750,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
   let lastErr = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     let gRes, body;
+    countModelRequest(modelName, apiKey);
     try {
       gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
         method: "POST",
@@ -695,6 +765,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       });
       body = await gRes.json().catch(() => ({}));
     } catch (e) {
+      e.model = modelName;
       lastErr = e;
       break;
     }
@@ -706,6 +777,9 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       }
       const err = new Error(body.error?.message || `HTTP ${gRes.status}`);
       err.status = gRes.status;
+      err.code = body.error?.status || "";
+      err.details = JSON.stringify(body.error?.details || "");
+      err.model = modelName;
       throw err;
     }
     const finishReason = body.candidates?.[0]?.finishReason || "";
@@ -713,6 +787,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       return parseGeminiJsonText(geminiCandidateText(body) || "{}");
     } catch (e) {
       e.finishReason = finishReason;
+      e.model = modelName;
       lastErr = e;
       /* 格式壞掉：允許重試的路徑（生成/手動/補齊）自動再請求一次 */
       if (opts.retryOnBadJson && attempt < 2) continue;
@@ -735,15 +810,19 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
       },
     }),
   });
+  countModelRequest("gemini-3.5-flash-lite", apiKey);
   let res = await doFetch(true);
   if (!res.ok && res.status === 400) {
     const body = await res.clone().json().catch(() => ({}));
-    if (!/API key/i.test(body.error?.message || "")) res = await doFetch(false);
+    if (!/API key/i.test(body.error?.message || "")) { countModelRequest("gemini-3.5-flash-lite", apiKey); res = await doFetch(false); }
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
+    err.code = body.error?.status || "";
+    err.details = JSON.stringify(body.error?.details || "");
+    err.model = "gemini-3.5-flash-lite";
     throw err;
   }
   let finishReason = "";
@@ -896,14 +975,16 @@ ${jsonTail}`;
       });
     }
     const extractModels = [];
+    const extractFailures = []; /* {label, reason} 逐一記錄，畫面要講清楚為什麼換/為什麼失敗 */
+    const chosenModel = state.extractModel || "auto";
     let sectionResults = [];
     for (const group of photoGroups) {
       let usedStrong = false;
-      if (group.wholeData) {
-        const strongModels = [
-          ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
-          ["gemini-3.8-flash", "Gemini 3.8 Flash"],
-        ];
+      const wantLite = chosenModel === "auto" || chosenModel === "gemini-3.5-flash-lite";
+      if (group.wholeData && chosenModel !== "gemini-3.5-flash-lite") {
+        const strongModels = (chosenModel === "auto"
+          ? [["gemini-4-hydrogen", "Gemini 4 Hydrogen"], ["gemini-3.8-flash", "Gemini 3.8 Flash"]]
+          : [[chosenModel, modelLabel(chosenModel)]]);
         for (let mi = 0; mi < strongModels.length && !usedStrong; mi++) {
           const [modelId, modelLabel] = strongModels[mi];
           try {
@@ -917,12 +998,16 @@ ${jsonTail}`;
             usedStrong = true;
             extractModels.push(modelLabel);
           } catch (e) {
+            e.model = e.model || modelId;
+            extractFailures.push({ label: modelLabel, reason: friendlyGeminiError(e) });
+            if (isFatalKeyErr(e)) throw e; /* Key 壞了換模型也沒用，立刻停，不浪費額度 */
+            if (chosenModel !== "auto") break; /* 自己選的模型只用那個，失敗不自動換 */
             const nextLabel = mi + 1 < strongModels.length ? strongModels[mi + 1][1] : "3.5 Flash Lite";
-            progress.note(`${modelLabel} 額度用完或失敗，改用 ${nextLabel} 抓字…`);
+            progress.note(`${modelLabel} 失敗（${friendlyGeminiError(e)}）改用 ${nextLabel} 抓字…`);
           }
         }
       }
-      if (!usedStrong) {
+      if (!usedStrong && wantLite) {
         extractModels.push("3.5 Flash Lite");
         let liteResults = await Promise.allSettled(group.liteJobs.map(async (job, ji) => {
           if (ji) await sleepMs(ji * 400);
@@ -949,9 +1034,21 @@ ${jsonTail}`;
     const extractModelLabel = [...new Set(extractModels)].join("＋");
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
-      const firstErr = sectionResults.find((r) => r.status === "rejected");
-      throw new Error(firstErr?.reason?.message || "Gemini API 呼叫失敗");
+      const liteErr = sectionResults.find((r) => r.status === "rejected")?.reason;
+      if (liteErr && !extractFailures.some((f) => f.label.includes("Lite"))) {
+        liteErr.model = liteErr.model || "gemini-3.5-flash-lite";
+        extractFailures.push({ label: "Gemini 3.5 Flash Lite", reason: friendlyGeminiError(liteErr) });
+      }
+      const lines = extractFailures.length
+        ? extractFailures.map((f) => `・${f.reason}`).join("\n")
+        : "・沒有抓到結果，請換一張照片再試。";
+      const err = new Error(`辨識失敗，原因如下：\n${lines}`);
+      err.isDetailedList = true;
+      throw err;
     }
+    const failureNote = extractFailures.length
+      ? `（${extractFailures.map((f) => f.reason).join("；")}已自動改用其他模型完成抓字）`
+      : "";
     const failedSections = sectionResults.length - okSections.length;
     /* 去重正規化：carry...through 與 carry through 視為同一個；
        同一個字的變形也歸同一組（assigned/assign、licensed/license、cemented/cement、errands/errand） */
@@ -1016,7 +1113,7 @@ ${jsonTail}`;
       }
     }
     stage1.summary = stage1.items.length
-      ? `共辨識出 ${stage1.items.length} 個單字（${extractModelLabel} 抓字），請確認大考分級後存入單字庫：` + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
+      ? `共辨識出 ${stage1.items.length} 個單字（${extractModelLabel} 抓字），請確認大考分級後存入單字庫：` + failureNote + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
       : "";
     const terms = stage1.items;
     if (!terms.length) {
@@ -1151,7 +1248,10 @@ ${jsonTail}`;
     showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
-    showToast("辨識錯誤：" + friendlyGeminiError(err));
+    const reason = friendlyGeminiError(err);
+    const summaryEl = $("extractSummary");
+    if (summaryEl) summaryEl.textContent = reason;
+    showToast("辨識失敗，原因寫在右邊「確認單字」區");
   } finally {
     btn.disabled = false;
     btn.textContent = "開始辨識單字與考點";
@@ -1688,6 +1788,20 @@ function bindEvents() {
   };
   $("modeCorrectionBtn")?.addEventListener("click", () => setCaptureMode("correction"));
   $("modeWordListBtn")?.addEventListener("click", () => setCaptureMode("wordlist"));
+  const setExtractModel = (model) => {
+    state.extractModel = model;
+    try { localStorage.setItem("gsat_extract_model", model); } catch (e) { /* ignore */ }
+    document.querySelectorAll(".model-choice").forEach((b) => b.classList.toggle("active", b.dataset.model === model));
+    const hint = $("modelChoiceHint");
+    if (hint) hint.textContent = model === "auto"
+      ? "自動：先用最準的 Hydrogen，額度用完或失敗自動換 3.8 Flash，再不行換 Lite。自己選一個模型時，只用那個，失敗不會自動換。"
+      : `只用 ${modelLabel(model)} 抓字，失敗不會自動換其他模型，畫面會寫明失敗原因。卡片內容生成還是用 Lite。`;
+    renderModelUsage();
+  };
+  document.querySelectorAll(".model-choice").forEach((btn) => {
+    btn.addEventListener("click", () => setExtractModel(btn.dataset.model));
+  });
+  setExtractModel(localStorage.getItem("gsat_extract_model") || "auto");
   $("extractBtn").addEventListener("click", runExtraction);
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
 
@@ -1936,6 +2050,18 @@ const CHANGELOG = [
       "抓完單字後，卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite。",
     ],
     note: "注意：辨識還是可能多抓或漏抓，存入前請自己檢查一次。更新後請滑掉重開一次。",
+  },
+  {
+    version: 14,
+    date: "2026-12-22",
+    time: "16:12",
+    items: [
+      "拍照頁可以自己選抓字模型：自動（推薦）、Hydrogen 最準、3.8 Flash 次準、Lite 額度最多。選自動會依序備援，自己選一個就只用那個。",
+      "拍照頁會顯示每個模型今天已用幾次、免費上限和還剩幾次（Hydrogen／3.8 各 20 次、Lite 500 次，抓字和生成都算；是手機自己算的估算）。",
+      "辨識失敗不再只寫「額度不足或失敗」：會寫明哪個模型、為什麼失敗（額度用完、Key 錯誤、模型沒開通、網路等）和下一步怎麼做；Key 錯誤會立刻停，不再浪費其他模型額度。",
+      "卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite，生成失敗也會寫明原因。",
+    ],
+    note: "注意：次數是估算，換 Key 或在別的地方用過同一把 Key，實際額度可能不同。更新後請滑掉重開一次。",
   },
 ];
 
