@@ -99,8 +99,11 @@
               <button type="button" class="model-choice" data-model="gemini-3.8-flash">3.8 Flash 次準</button>
               <button type="button" class="model-choice" data-model="gemini-3.5-flash-lite">Lite 額度最多</button>
             </div>
-            <p id="modelChoiceHint" class="hint">自動：先用最準的 Hydrogen，額度用完或失敗自動換 3.8 Flash，再不行換 Lite。自己選一個模型時，只用那個，失敗不會自動換。</p>
-            <div id="modelUsage" class="hint" style="line-height:1.7;margin-bottom:12px;" aria-live="polite"></div>
+            <details id="modelExplain" style="margin-bottom:12px;">
+              <summary class="hint" style="cursor:pointer;list-style:none;">模型說明 <span aria-hidden="true">›</span></summary>
+              <p id="modelChoiceHint" class="hint">自動：先用最準的 Hydrogen，額度用完或失敗自動換 3.8 Flash，再不行換 Lite。自己選一個模型時，只用那個，失敗不會自動換。</p>
+              <div id="modelUsage" class="hint" style="line-height:1.7;" aria-live="polite"></div>
+            </details>
 
             <div class="upload-actions">
               <label class="btn btn-primary btn-lg upload-label">
@@ -360,7 +363,7 @@
   <script src="./js/storage.js?v=20261222star1"></script>
   <script src="./js/spotify.js?v=20261220e"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
-  <script src="./js/app.js?v=20261222star1"></script>
+  <script src="./js/app.js?v=20261222collapse1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>
