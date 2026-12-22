@@ -1509,6 +1509,64 @@ function backfillNeeds(card) {
   return needs;
 }
 
+/* 易混淆例句：AI 只負責給例句內容，格式一律由程式組裝，
+   不依賴 AI 回傳的欄位格式（字串／物件／對照表／整段 vs. 都能收）。 */
+function cleanConfusableExample(raw, knownTerms) {
+  let ex = String(raw || "").trim().replace(/^["'「『]|["'」』]$/g, "").trim();
+  ex = ex.replace(/^(補充例句|例句|example)\s*[:：]\s*/i, "").trim();
+  /* AI 若回了整段「attend to (phr. v.) 處理：例句（翻譯）」，只取例句部分 */
+  const parsed = VocabStore.parseConfusable(ex)[0];
+  if (parsed?.example && (knownTerms || []).some(
+    (t) => t.toLowerCase() === parsed.term.toLowerCase())) {
+    ex = parsed.example.trim();
+  }
+  /* 例句裡的 vs.／分號會被易混淆欄位的解析當成分隔，組裝前先換掉 */
+  return ex.replace(/\s+vs\.?\s+/gi, " versus ").replace(/[；;]/g, "，").trim();
+}
+
+function normalizeConfusableExamples(raw, knownTerms) {
+  const out = [];
+  const push = (term, example) => {
+    const ex = cleanConfusableExample(example, knownTerms);
+    if (ex) out.push({ term: String(term || "").trim(), example: ex });
+  };
+  const fromString = (text) => {
+    const s = String(text || "").trim();
+    if (!s) return;
+    if (/\bvs\.?\b/i.test(s)) {
+      for (const seg of s.split(/\s*vs\.?\s*/i)) {
+        const p = VocabStore.parseConfusable(seg)[0];
+        if (p?.example) push(p.term, p.example);
+        else if (seg.trim()) push("", seg);
+      }
+    } else {
+      const p = VocabStore.parseConfusable(s)[0];
+      if (p?.example && (knownTerms || []).some(
+        (t) => t.toLowerCase() === p.term.toLowerCase())) push(p.term, p.example);
+      else push("", s);
+    }
+  };
+  if (typeof raw === "string") fromString(raw);
+  else if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string") fromString(item);
+      else if (item && typeof item === "object") {
+        const ex = item.example || item.example_sentence || item.sentence || item.text || item.value || "";
+        if (typeof ex === "string" && /\bvs\.?\b/i.test(ex)) fromString(ex);
+        else push(item.term || item.word || item.name || "", ex);
+      }
+    }
+  } else if (raw && typeof raw === "object") {
+    for (const [term, example] of Object.entries(raw)) {
+      if (typeof example === "string") push(term, example);
+      else if (example && typeof example === "object") {
+        push(term, example.example || example.example_sentence || example.sentence || example.text || "");
+      }
+    }
+  }
+  return out;
+}
+
 function mergeBackfill(card, gen) {
   const patch = {};
   const needs = backfillNeeds(card);
@@ -1555,33 +1613,33 @@ function mergeBackfill(card, gen) {
     patch.example_sentence = `${exampleOf(card)}（${tr}）`;
   }
   if (needs.includes("confusable_examples") && gen.confusable_examples) {
-    const list = Array.isArray(gen.confusable_examples) ? gen.confusable_examples
-      : Object.entries(gen.confusable_examples).map(([term, example]) => ({ term, example }));
-    const byTerm = new Map(list.map((e) => [String(e.term || "").trim().toLowerCase(), String(e.example || e.example_sentence || "").trim()]));
     const entries = VocabStore.parseConfusable(card.confusable_words);
-    const missing = entries.filter((e) => !e.example);
-    const orderedExamples = list.map((e) => String(e.example || e.example_sentence || "").trim()).filter(Boolean);
+    const missingTerms = entries.filter((e) => !e.example).map((e) => e.term);
+    const list = normalizeConfusableExamples(gen.confusable_examples, entries.map((e) => e.term));
+    const byTerm = new Map(list.filter((e) => e.term)
+      .map((e) => [e.term.toLowerCase(), e.example]));
     const usedExamples = new Set();
-    let missingIndex = 0;
-    // Preserve original text segment by segment; only append the new example.
-    const segments = String(card.confusable_words || "").split(/\s+vs\.?\s+|；|;/i);
     let changed = false;
-    const rebuilt = segments.map((seg) => {
-      const parsed = VocabStore.parseConfusable(seg)[0];
-      if (!parsed || parsed.example) return seg.trim();
-      /* 名稱對不上時，依缺例句的順序對應 AI 回傳的例句順序 */
-      let ex = byTerm.get(parsed.term.toLowerCase()) || "";
-      if (ex) usedExamples.add(ex);
-      else {
-        ex = orderedExamples.slice(missingIndex).find((v) => !usedExamples.has(v)) || "";
-        if (ex) usedExamples.add(ex);
+    /* 程式組裝標準格式「英文 (詞性) 中文：例句（翻譯）vs. …」，
+       原有詞性／中文／例句保留，只把缺的例句填進去。 */
+    const rebuilt = entries.map((entry) => {
+      let example = entry.example
+        ? cleanConfusableExample(entry.example, entries.map((e) => e.term)) : "";
+      if (!example) {
+        example = byTerm.get(entry.term.toLowerCase()) || "";
+        if (example) usedExamples.add(example);
+        else {
+          /* 名稱對不上時，依缺例句的順序對應 AI 回傳的例句順序 */
+          const next = list.find((e) => !usedExamples.has(e.example)
+            && !missingTerms.some((t) => t.toLowerCase() === e.term.toLowerCase()));
+          example = next?.example || "";
+          if (example) usedExamples.add(example);
+        }
+        if (example) changed = true;
       }
-      missingIndex++;
-      if (!ex) return seg.trim();
-      changed = true;
-      return `${seg.trim()}：${ex}`;
+      return `${entry.term}${entry.pos ? ` (${entry.pos})` : ""}${entry.meaning ? ` ${entry.meaning}` : ""}${example ? `：${example}` : ""}`;
     }).join(" vs. ");
-    if (changed) patch.confusable_words = rebuilt;
+    if (changed && rebuilt) patch.confusable_words = rebuilt;
   }
   return { patch, checkedTermBase, checkedReason };
 }
@@ -1600,8 +1658,7 @@ function backfillRemainingReason(needs, gen, err) {
   const reasons = [];
   for (const f of needs) {
     if (f === "confusable_examples") {
-      const list = Array.isArray(gen.confusable_examples) ? gen.confusable_examples : [];
-      reasons.push(list.some((e) => String(e?.example || e?.example_sentence || "").trim())
+      reasons.push(normalizeConfusableExamples(gen.confusable_examples, []).length
         ? "易混淆例句格式無法寫入" : "AI 沒生成易混淆例句");
     } else if (f === "split_sentence") {
       reasons.push("AI 沒分出原文");
@@ -1631,7 +1688,7 @@ function backfillInput(card, needs) {
 
 function backfillPrompt(input, mustFill) {
   return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\n這是逐張重試：needs 裡每個欄位都必須填內容，不可回空字串（split_sentence 的 original_sentence 沒有原文時可空，但 example_sentence 必須填；term_base 若已是原形、形容詞或名詞，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，格式「英文例句（中文翻譯）」；term_base（或 pos 缺失）時檢查 term：若是動詞或片語動詞的變化形（過去式/過去分詞/現在分詞/第三人稱單數），base_term 回正確原形（如 assigned→assign、took off→take off）；若 term 已是原形、或 ed/ing 是形容詞（interested、interesting）、或是名詞，base_term 回空字串。term 欄位一律原樣回輸入的 term，不要改。
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時檢查 term：若是動詞或片語動詞的變化形（過去式/過去分詞/現在分詞/第三人稱單數），base_term 回正確原形（如 assigned→assign、took off→take off）；若 term 已是原形、或 ed/ing 是形容詞（interested、interesting）、或是名詞，base_term 回空字串。term 欄位一律原樣回輸入的 term，不要改。
 請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
 }
