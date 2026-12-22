@@ -74,7 +74,6 @@
       <a class="nav-btn" href="./review.html" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">複習字卡 <span id="reviewBadgeCount" class="mini-badge">0</span></a>
       <a class="nav-btn" href="./quiz.html" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">單字測驗</a>
       <button class="nav-btn" data-tab="library" type="button">單字庫</button>
-      <button class="nav-btn" data-tab="starred" type="button">標記單字</button>
       <button class="nav-btn" data-tab="notes" type="button">訂正原圖</button>
     </nav>
 
@@ -190,6 +189,7 @@
               <button class="filter-chip" data-filter="no-quiz" type="button">沒測驗過</button>
               <button class="filter-chip" data-filter="quiz-wrong" type="button">測驗錯過</button>
               <button class="filter-chip" data-filter="confusable" type="button">有易混淆</button>
+              <button class="filter-chip" data-filter="starred" type="button">標記單字</button>
               <button class="filter-chip" data-filter="duplicate" type="button">重複</button>
             </div>
             <div class="select-group">
@@ -222,11 +222,6 @@
         <div id="libraryList" class="library-list"></div>
       </section>
 
-      <section id="tab-starred" class="tab-panel">
-        <div class="card panel"><h2>標記單字</h2><p class="hint">按星星標記的重點單字會整理在這裡。</p></div>
-        <div id="starredList" class="library-list"></div>
-      </section>
-
       <!-- TAB 5: NOTES -->
       <section id="tab-notes" class="tab-panel">
         <div class="card panel">
@@ -241,7 +236,6 @@
       <a class="bottom-btn" href="./review.html" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">複習</a>
       <a class="bottom-btn" href="./quiz.html" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">測驗</a>
       <button class="bottom-btn" data-tab="library" type="button">字庫</button>
-      <button class="bottom-btn" data-tab="starred" type="button">標記</button>
       <button class="bottom-btn" data-tab="notes" type="button">原圖</button>
     </nav>
   </div>
@@ -273,7 +267,7 @@
         </div>
         <div class="first-intro-section">
           <h3>2. 複習字卡</h3>
-          <p>「刷單字」快速翻卡，「熟悉度」標記忘記、模糊、記得或超熟，「易混淆」把長得很像的字放在一起比較。複習會記住這一輪進度，出去再進來接著刷，整輪刷完再重新隨機排一輪。</p>
+          <p>「刷單字」快速翻卡，「熟悉度」標記忘記、模糊、記得或超熟，「易混淆」把長得很像的字放在一起比較。複習會記住這一輪進度，出去再進來接著刷，整輪刷完再重新隨機排一輪。複習上方來源選「標記單字」，就只刷按過星星的卡。</p>
         </div>
         <div class="first-intro-section">
           <h3>3. 單字測驗</h3>
@@ -281,7 +275,7 @@
         </div>
         <div class="first-intro-section">
           <h3>4. 單字庫</h3>
-          <p>所有字卡都在字庫，可以搜尋、篩選、照字母排列，也可以自己輸入單字生成卡片。每張卡右上角可以按星星標記重點，標記過的會整理在「標記單字」區，再按一次星星就取消。重複抓到的卡會標「重複」，可以合併；「補齊舊卡」會補缺的內容、分開原文和例句，並把動詞改回原形。</p>
+          <p>所有字卡都在字庫，可以搜尋、篩選、照字母排列，也可以自己輸入單字生成卡片。每張卡右上角可以按星星標記重點，在字庫按「標記單字」就只看標記過的卡，複習也可以只刷標記單字；再按一次星星就取消。重複抓到的卡會標「重複」，可以合併；「補齊舊卡」會補缺的內容、分開原文和例句，並把動詞改回原形。</p>
         </div>
         <div class="first-intro-section">
           <h3>5. API Key</h3>
@@ -360,10 +354,10 @@
 
   <div id="toast" class="toast hidden no-print"></div>
 
-  <script src="./js/storage.js?v=20261222star1"></script>
+  <script src="./js/storage.js?v=20261222starmerge1"></script>
   <script src="./js/spotify.js?v=20261220e"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
-  <script src="./js/app.js?v=20261222collapse1"></script>
+  <script src="./js/app.js?v=20261222starmerge1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>

@@ -284,7 +284,6 @@ function switchTab(tabName) {
   });
 
   if (tabName === "library") loadLibrary();
-  if (tabName === "starred") loadStarred();
   if (tabName === "notes") loadNotes();
 }
 
@@ -1692,8 +1691,8 @@ function renderLibrary(cards, dupById = new Map(), listId = "libraryList") {
   cards.forEach((c) => state.libraryCardsMap.set(c.id, c));
   const list = $(listId);
   if (!cards.length) {
-    list.innerHTML = listId === "starredList"
-      ? `<div class="card empty-state" style="grid-column:1/-1;"><p>還沒有標記單字</p><span>在字庫或複習卡片右上角按星星，就會整理到這裡</span></div>`
+    list.innerHTML = state.libraryFilter === "starred"
+      ? `<div class="card empty-state" style="grid-column:1/-1;"><p>還沒有標記單字</p><span>在字庫或複習卡片右上角按星星，標記的卡會出現在這裡</span></div>`
       : `<div class="card empty-state" style="grid-column:1/-1;"><p>找不到符合的單字</p><span>請切換篩選條件，或先拍照上傳筆記</span></div>`;
     return;
   }
@@ -1740,16 +1739,10 @@ function renderLibrary(cards, dupById = new Map(), listId = "libraryList") {
     .join("");
 }
 
-function loadStarred() {
-  const cards = VocabStore.getCards().filter((c) => c.starred);
-  renderLibrary(cards, new Map(), "starredList");
-}
-
 window.toggleStarCard = (id) => {
   const r = VocabStore.toggleStar(id);
   showToast(r.starred ? "已加入標記單字" : "已取消標記");
   loadLibrary();
-  loadStarred();
 };
 
 window.speakCardFromLibrary = (id) => {
@@ -2215,7 +2208,7 @@ const CHANGELOG = [
     time: "16:58",
     items: [
       "單字卡右上角多了星星：在字庫或複習時按星星，就能把重點單字標記起來。",
-      "新增「標記單字」整理區，只放按過星星的卡，可以在那裡看卡片內容，再按一次星星就取消標記。",
+      "字庫和複習都有「標記單字」入口，按下去只看按過星星的卡，再按一次星星就取消標記。",
       "星星標記會跟著備份一起保存，匯出再匯入不會不見；其他功能沒有變。",
     ],
     note: "注意：更新後請滑掉重開一次。",

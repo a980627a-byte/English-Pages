@@ -367,6 +367,8 @@ window.VocabStore = (() => {
       cards = cards.filter((c) => !Number(c.quiz_correct || 0) && !Number(c.quiz_wrong || 0));
     } else if (filter_mode === "quiz-wrong") {
       cards = cards.filter((c) => Number(c.quiz_wrong || 0) > 0);
+    } else if (filter_mode === "starred") {
+      cards = cards.filter((c) => Boolean(c.starred));
     } else if (filter_mode === "confusable") {
       cards = cards.filter((c) => String(c.confusable_words || "").trim());
     }
