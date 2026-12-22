@@ -57,6 +57,7 @@ async function speakEnglish(text) {
 window.speakQuizWord = speakEnglish;
 
 const QUIZ_PROGRESS_KEY = "gsat_quiz_progress_guest";
+const QUIZ_ROUNDS_KEY = "gsat_quiz_rounds_guest";
 const quiz = {
   mode: "en2zh",
   source: "all",
@@ -70,6 +71,7 @@ const quiz = {
   tab: "quiz",
   wrongScope: "today",
   current: null,
+  roundKey: null,
 };
 
 function shuffle(list) {
@@ -89,6 +91,50 @@ function sourceCards(cards) {
   if (quiz.source === "word") return cards.filter((c) => !VocabStore.isPhraseCard(c));
   return cards;
 }
+function loadQuizRounds() {
+  try { return JSON.parse(localStorage.getItem(QUIZ_ROUNDS_KEY) || "{}") || {}; } catch { return {}; }
+}
+function saveQuizRounds(rounds) {
+  try { localStorage.setItem(QUIZ_ROUNDS_KEY, JSON.stringify(rounds)); } catch {}
+}
+/* 一般測驗一輪：先隨機排好，答過的先不重複，全部測完才排新一輪。
+   只在答題時記為測過，沒答完離開或改設定，未答的還會留在這一輪。 */
+function drawRoundCards(poolCards) {
+  const key = quiz.source + (quiz.mode === "confusable" ? ":confusable" : "");
+  quiz.roundKey = key;
+  const rounds = loadQuizRounds();
+  const byId = new Map(poolCards.map((c) => [Number(c.id), c]));
+  let round = rounds[key];
+  if (!round || !Array.isArray(round.orderIds)) round = { orderIds: [], testedIds: [] };
+  round.orderIds = [...new Set(round.orderIds.map(Number))].filter((id) => byId.has(id));
+  round.testedIds = [...new Set((round.testedIds || []).map(Number))].filter((id) => byId.has(id));
+  let remaining = round.orderIds.filter((id) => !round.testedIds.includes(id));
+  if (!remaining.length) {
+    round = { orderIds: shuffle(poolCards).map((c) => Number(c.id)), testedIds: [] };
+    remaining = [...round.orderIds];
+  } else {
+    const known = new Set(round.orderIds);
+    const fresh = poolCards.filter((c) => !known.has(Number(c.id)));
+    for (const card of fresh) {
+      const at = Math.floor(Math.random() * (remaining.length + 1));
+      remaining.splice(at, 0, Number(card.id));
+    }
+    round.orderIds = [...round.testedIds, ...remaining];
+  }
+  rounds[key] = round;
+  saveQuizRounds(rounds);
+  const picked = quiz.count > 0 ? remaining.slice(0, quiz.count) : remaining;
+  return picked.map((id) => byId.get(id)).filter(Boolean);
+}
+function markRoundTested(cardId) {
+  if (!quiz.roundKey) return;
+  const rounds = loadQuizRounds();
+  const round = rounds[quiz.roundKey];
+  if (!round) return;
+  round.testedIds = [...new Set([...(round.testedIds || []).map(Number), Number(cardId)])];
+  rounds[quiz.roundKey] = round;
+  saveQuizRounds(rounds);
+}
 function renderQuizStats() {
   const el = $("quizStats"); if (!el) return;
   const st = VocabStore.getQuizStats();
@@ -107,6 +153,10 @@ function renderQuizWrongPanel() {
       <button type="button" data-wrong-scope="today" class="${quiz.wrongScope === "today" ? "active" : ""}">今日錯題（${todayRows.length}）</button>
       <button type="button" data-wrong-scope="all" class="${quiz.wrongScope === "all" ? "active" : ""}">累積錯題（${allRows.length}）</button>
     </div>
+    ${quiz.wrongScope === "all" && rows.length ? `<div class="quiz-result-actions">
+      <button type="button" class="btn btn-primary" data-frequent-wrong="10">測常錯10題</button>
+      <button type="button" class="btn btn-outline" data-frequent-wrong="20">測常錯20題</button>
+    </div>` : ""}
     ${rows.length ? `<div class="quiz-wrong-list quiz-wrong-scroll">${rows.map(({ card, wrong_count }) =>
       `<div class="quiz-wrong-item"><strong>${escapeHtml(card.term)}</strong>${posHtml(card)}<span>${escapeHtml(card.meaning_zh)}</span><span class="quiz-wrong-count">錯 ${wrong_count} 次</span></div>`).join("")}</div>
       <button type="button" class="btn btn-outline" id="quizRetestWrongListBtn">重測${label}</button>`
@@ -114,6 +164,11 @@ function renderQuizWrongPanel() {
   el.querySelectorAll("[data-wrong-scope]").forEach((btn) => btn.addEventListener("click", () => {
     quiz.wrongScope = btn.dataset.wrongScope;
     renderQuizWrongPanel();
+  }));
+  el.querySelectorAll("[data-frequent-wrong]").forEach((btn) => btn.addEventListener("click", () => {
+    const count = Number(btn.dataset.frequentWrong || 10);
+    setQuizTab("quiz");
+    startQuiz(allRows.slice(0, count).map((r) => r.card), { allCards: true });
   }));
   const retest = $("quizRetestWrongListBtn");
   if (retest) retest.addEventListener("click", () => {
@@ -133,7 +188,7 @@ function setQuizTab(tab) {
 function saveQuizProgress() {
   if (!quiz.order.length || quiz.index >= quiz.order.length) { localStorage.removeItem(QUIZ_PROGRESS_KEY); return; }
   localStorage.setItem(QUIZ_PROGRESS_KEY, JSON.stringify({
-    mode: quiz.mode, source: quiz.source, count: quiz.count,
+    mode: quiz.mode, source: quiz.source, count: quiz.count, roundKey: quiz.roundKey,
     orderIds: quiz.order.map((c) => c.id), index: quiz.index, score: quiz.score,
     picked: quiz.picked, wrongIds: quiz.wrong.map((c) => c.id),
     current: quiz.current ? { cardId: quiz.current.card.id, dir: quiz.current.dir,
@@ -149,7 +204,7 @@ function syncSeg(id, attr, value) {
 }
 function resumeQuiz(saved) {
   const byId = new Map(usableCards().map((c) => [Number(c.id), c]));
-  quiz.mode = saved.mode || "en2zh"; quiz.source = saved.source || "all"; quiz.count = Number(saved.count ?? 10);
+  quiz.mode = saved.mode || "en2zh"; quiz.source = saved.source || "all"; quiz.count = Number(saved.count ?? 10); quiz.roundKey = saved.roundKey || null;
   quiz.pool = usableCards();
   quiz.order = (saved.orderIds || []).map((id) => byId.get(Number(id))).filter(Boolean);
   quiz.index = Math.min(Number(saved.index || 0), Math.max(0, quiz.order.length - 1));
@@ -218,10 +273,14 @@ function startQuiz(cards, options = {}) {
       </div>`;
       return;
     }
-    const source = requestedConf.length ? requestedConf : confPool;
-    const shuffled = shuffle(source.length ? source : confPool);
-    quiz.order =
-      !options.allCards && quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+    if (requestedConf.length) {
+      quiz.roundKey = null;
+      const shuffled = shuffle(requestedConf);
+      quiz.order =
+        !options.allCards && quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+    } else {
+      quiz.order = drawRoundCards(confPool);
+    }
     quiz.index = 0;
     quiz.score = 0;
     quiz.picked = null;
@@ -240,10 +299,14 @@ function startQuiz(cards, options = {}) {
       </div>`;
     return;
   }
-  const source = cards && cards.length ? cards : scoped;
-  const shuffled = shuffle(source);
-  quiz.order =
-    !options.allCards && quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+  if (cards && cards.length) {
+    quiz.roundKey = null;
+    const shuffled = shuffle(cards);
+    quiz.order =
+      !options.allCards && quiz.count > 0 ? shuffled.slice(0, Math.min(quiz.count, shuffled.length)) : shuffled;
+  } else {
+    quiz.order = drawRoundCards(scoped);
+  }
   quiz.index = 0;
   quiz.score = 0;
   quiz.picked = null;
@@ -347,6 +410,7 @@ function pickOption(k) {
   quiz.picked = k;
   const correct = quiz.current.options[k].id === quiz.current.card.id;
   VocabStore.recordQuiz(quiz.current.card.id, correct);
+  markRoundTested(quiz.current.card.id);
   if (correct) {
     quiz.score += 1;
   } else {
