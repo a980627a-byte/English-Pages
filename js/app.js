@@ -1504,8 +1504,10 @@ function backfillNeeds(card) {
   if (!String(card.cloze_sentence || "").trim()) needs.push("cloze_sentence");
   const confMissing = VocabStore.parseConfusable(card.confusable_words).filter((e) => !e.example);
   if (confMissing.length) needs.push("confusable_examples");
-  if (/v\./.test(String(card.pos || "").toLowerCase()) && looksInflectedVerb(card.term)
-      && String(card.backfill_term_base_checked || "") !== String(card.term || "")) needs.push("term_base");
+  /* v2：舊版已檢查過的變化形（toning、eliminates）再檢查一次，
+     還原原形後若已有原形卡就自動合併；檢查完不用改的記 v2，之後不再重送 */
+  if (/(^|[^a-z])(v|adj)\./.test(String(card.pos || "").toLowerCase()) && looksInflectedVerb(card.term)
+      && String(card.backfill_term_base_checked || "") !== `v2:${card.term || ""}`) needs.push("term_base");
   return needs;
 }
 
@@ -1572,6 +1574,7 @@ function mergeBackfill(card, gen) {
   const needs = backfillNeeds(card);
   let checkedTermBase = false;
   let checkedReason = "";
+  let mergeDuplicate = null;
   const baseTerm = String(gen.base_term || "").trim();
   if (needs.includes("term_base") || !String(card.pos || "").trim()) {
     if (!baseTerm || baseTerm.toLowerCase() === String(card.term || "").trim().toLowerCase()) {
@@ -1579,16 +1582,15 @@ function mergeBackfill(card, gen) {
       if (needs.includes("term_base")) {
         checkedTermBase = true;
         checkedReason = "AI 判斷不用改原形，已檢查";
-        patch.backfill_term_base_checked = String(card.term || "");
+        patch.backfill_term_base_checked = `v2:${card.term || ""}`;
       }
     } else {
-      const dup = VocabStore.getCards().some((c) => Number(c.id) !== Number(card.id)
+      const dup = VocabStore.getCards().find((c) => Number(c.id) !== Number(card.id)
         && String(c.term || "").trim().toLowerCase() === baseTerm.toLowerCase());
       if (!dup) { patch.term = baseTerm; patch._term_base = true; }
-      else if (needs.includes("term_base")) {
-        checkedTermBase = true;
-        checkedReason = `原形「${baseTerm}」已有另一張卡，已檢查不改名`;
-        patch.backfill_term_base_checked = String(card.term || "");
+      else {
+        /* 先還原原形；已有原形卡就自動合併，變化形卡移除 */
+        mergeDuplicate = { keepId: Number(dup.id), baseTerm, fromTerm: String(card.term || "") };
       }
     }
   }
@@ -1641,7 +1643,7 @@ function mergeBackfill(card, gen) {
     }).join(" vs. ");
     if (changed && rebuilt) patch.confusable_words = rebuilt;
   }
-  return { patch, checkedTermBase, checkedReason };
+  return { patch, checkedTermBase, checkedReason, mergeDuplicate };
 }
 
 const BACKFILL_FIELD_LABELS = {
@@ -1679,6 +1681,8 @@ function backfillInput(card, needs) {
     pos: card.pos || "",
     meaning_zh: card.meaning_zh || "",
     needs,
+    original_sentence: String(card.original_sentence || ""),
+    context_sentence: String(card.context_sentence || ""),
     example_sentence: exampleOf(card),
     combined_sentence: needs.includes("split_sentence")
       ? String(card.context_sentence || exampleOf(card) || "") : "",
@@ -1688,7 +1692,7 @@ function backfillInput(card, needs) {
 
 function backfillPrompt(input, mustFill) {
   return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\n這是逐張重試：needs 裡每個欄位都必須填內容，不可回空字串（split_sentence 的 original_sentence 沒有原文時可空，但 example_sentence 必須填；term_base 若已是原形、形容詞或名詞，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時檢查 term：若是動詞或片語動詞的變化形（過去式/過去分詞/現在分詞/第三人稱單數），base_term 回正確原形（如 assigned→assign、took off→take off）；若 term 已是原形、或 ed/ing 是形容詞（interested、interesting）、或是名詞，base_term 回空字串。term 欄位一律原樣回輸入的 term，不要改。
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形或是名詞也回空字串。term 欄位一律原樣回輸入的 term，不要改。
 請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
 }
@@ -1711,15 +1715,21 @@ async function runBackfill() {
   const progress = startAiProgress("backfillProgress", Math.max(15, batches.length * 12), [[0, "補齊舊卡中"]]);
   /* 每張卡的結果：filledFields 有補到的欄位、remaining 還缺的、reason 原因 */
   const results = new Map(targets.map((c) => [Number(c.id), {
-    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", retried: false,
+    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "", retried: false,
   }]));
   let doneCards = 0;
   const setStatus = () => { if (status) status.textContent = `補齊中 ${doneCards}/${targets.length} 張…`; };
   setStatus();
 
   const currentCard = (id) => VocabStore.getCards().find((c) => Number(c.id) === Number(id));
-  const applyGen = (card, gen, err) => {
-    const r = results.get(Number(card.id));
+  const applyGen = (card, gen, err, resultId = card.id) => {
+    const r = results.get(Number(resultId));
+    /* 卡已被合併移除（同批原形卡先處理等）：視為已完成，不再重送 */
+    if (!currentCard(card.id) && r.mergedNote) {
+      r.remaining = backfillNeeds(r.card);
+      r.reason = r.remaining.length ? backfillRemainingReason(r.remaining, gen, err) : "";
+      return r;
+    }
     const fresh = currentCard(card.id) || card;
     if (gen) {
       const merged = mergeBackfill(fresh, gen);
@@ -1728,8 +1738,18 @@ async function runBackfill() {
       const realFields = (applied.fields || []).filter((f) => f !== "backfill_term_base_checked");
       r.filledFields.push(...realFields);
       if (merged.checkedTermBase) r.checkedReason = merged.checkedReason;
+      if (merged.mergeDuplicate) {
+        const m = VocabStore.mergeDuplicateCards(
+          [merged.mergeDuplicate.keepId, Number(card.id)],
+          { keepId: merged.mergeDuplicate.keepId, baseTerm: merged.mergeDuplicate.baseTerm });
+        if (m.merged) {
+          r.mergedNote = `${merged.mergeDuplicate.fromTerm} 已還原成 ${merged.mergeDuplicate.baseTerm}，並與原有卡合併`;
+          r.filledFields.push("term_base");
+          r.card = currentCard(merged.mergeDuplicate.keepId) || r.card;
+        }
+      }
     }
-    const after = currentCard(card.id) || fresh;
+    const after = currentCard(card.id) || r.card || fresh;
     r.card = after;
     r.remaining = backfillNeeds(after);
     r.reason = r.remaining.length ? backfillRemainingReason(r.remaining, gen, err) : "";
@@ -1746,12 +1766,13 @@ async function runBackfill() {
     const r = results.get(Number(card.id));
     if (!r || r.retried || !r.remaining.length) return;
     r.retried = true;
-    const fresh = currentCard(card.id) || card;
+    /* 已合併進原形卡的，改補原形卡還缺的欄位 */
+    const fresh = currentCard(card.id) || currentCard(r.card?.id) || card;
     try {
       const items = await requestItems([backfillInput(fresh, r.remaining)], true);
       const gen = items.find((it) => String(it.term || "").trim().toLowerCase() === String(fresh.term || "").trim().toLowerCase())
         || (items.length === 1 ? items[0] : null);
-      applyGen(fresh, gen, gen ? null : new Error("AI 回傳對不上單字"));
+      applyGen(fresh, gen, gen ? null : new Error("AI 回傳對不上單字"), card.id);
       if (!gen) r.reason = "逐張重試後，AI 回傳還是對不上單字";
       else if (r.remaining.length) r.reason = "逐張重試後仍未補齊：" + r.reason;
     } catch (err) {
@@ -1804,7 +1825,9 @@ async function runBackfill() {
     const partial = all.filter((r) => r.remaining.length && r.filledFields.length);
     const failed = all.filter((r) => r.remaining.length && !r.filledFields.length);
     const checked = all.filter((r) => r.checkedReason);
+    const mergedCards = all.filter((r) => r.mergedNote);
     const lines = [`補齊完成：完全補完 ${complete.length} 張、部分補齊 ${partial.length} 張、失敗 ${failed.length} 張。`];
+    for (const r of mergedCards) lines.push(`${r.mergedNote}（紀錄、星星、原圖保留）。`);
     if (checked.length) lines.push(`已檢查不用改原形 ${checked.length} 張（${checked.map((r) => r.card.term).join("、")}），之後不會再重送。`);
     for (const r of [...partial, ...failed]) {
       lines.push(`• ${r.card.term}：還缺${r.remaining.map(backfillFieldLabel).join("、")}；原因：${r.reason || "AI 沒生成缺的欄位"}`);
@@ -2406,7 +2429,7 @@ const CHANGELOG = [
     items: [
       "首頁「補齊舊卡」結果會顯示在按鈕下方整行，按鈕不會再被擠成直排；結果分完全補完、部分補齊、失敗幾張。",
       "沒補完的卡會逐一列出哪個單字、還缺什麼、為什麼，並自動逐張再試一次，要求 AI 每個缺的欄位都要填。",
-      "動詞原形檢查過、不用改的卡會記住，之後不會再重送或算失敗。",
+      "動詞原形會依原文檢查，不用改的卡不會算失敗。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
@@ -2416,6 +2439,15 @@ const CHANGELOG = [
     time: "19:31",
     items: [
       "「補齊舊卡」修正：沒有原文的卡不再要求拆分，會直接補例句；已有內容不覆蓋。",
+    ],
+    note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 20,
+    date: "2026-12-22",
+    time: "19:38",
+    items: [
+      "「補齊舊卡」依原文判斷：動詞還原原形，已有原形卡會自動合併（紀錄、星星、原圖保留）；-ed／-ing 形容詞保留。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },

@@ -147,22 +147,34 @@ window.VocabStore = (() => {
     return Array.from(map.entries()).filter(([, g]) => g.length > 1).map(([key, group]) => ({ key, cards: group }));
   }
 
-  /* 合併重複組：保留內容最完整的一張，補齊空欄位，紀錄加總，原圖與標籤聯集 */
-  function mergeDuplicateCards(ids) {
+  /* 合併重複組：保留內容最完整的一張，補齊空欄位，紀錄加總，原圖與標籤聯集。
+     補齊舊卡還原動詞原形時可指定保留原形卡（keepId／baseTerm），
+     變化形卡的紀錄、星星、原圖與內容併入原形卡後移除。 */
+  function mergeDuplicateCards(ids, options = {}) {
     const wanted = new Set((ids || []).map(Number));
     const cards = getCards();
     const group = cards.filter((c) => wanted.has(Number(c.id)));
     if (group.length < 2) return { merged: 0, stats: getStats() };
     const richness = (c) => ["pos","phonetic","meaning_zh","original_sentence","example_sentence","context_sentence","collocations","confusable_words","secondary_meaning","word_family"].filter((k) => String(c[k] || "").trim()).length;
-    const keep = group.slice().sort((a, b) => richness(b) - richness(a) || Number(a.id) - Number(b.id))[0];
+    const keep = group.find((c) => Number(c.id) === Number(options.keepId))
+      || group.slice().sort((a, b) => richness(b) - richness(a) || Number(a.id) - Number(b.id))[0];
     const sum = (k) => group.reduce((n, c) => n + Number(c[k] || 0), 0);
+    /* 兩張都有、內容不同的原文／例句／筆記保留下來接在後面，不直接丟掉 */
+    const appendFields = new Set(["original_sentence", "example_sentence", "context_sentence", "handwritten_note"]);
     for (const c of group) {
       if (c === keep) continue;
       for (const [k, v] of Object.entries(c)) {
-        if (["id","notes","source_tags"].includes(k)) continue;
+        if (["id","notes","source_tags","term","normalized_term","backfill_term_base_checked"].includes(k)) continue;
         if ((keep[k] === "" || keep[k] == null) && v !== "" && v != null) keep[k] = v;
+        else if (options.keepId && appendFields.has(k)
+          && String(keep[k] || "").trim() && String(v || "").trim()
+          && !String(keep[k]).includes(String(v).trim())) {
+          keep[k] = `${String(keep[k]).trim()}；${String(v).trim()}`;
+        }
       }
     }
+    if (options.baseTerm) keep.term = String(options.baseTerm).trim();
+    delete keep.backfill_term_base_checked;
     keep.swipe_count = sum("swipe_count"); keep.familiarity_count = sum("familiarity_count");
     keep.quiz_correct = sum("quiz_correct"); keep.quiz_wrong = sum("quiz_wrong");
     keep.starred = group.some((c) => c.starred);
