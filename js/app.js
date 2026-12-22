@@ -70,9 +70,29 @@ function showToast(msg) {
 
 /* Estimated AI progress: Gemini gives no real progress, so advance by
    elapsed time toward 90%, hold there, jump to 100% on success. */
+let activeAiController = null;
+function beginAiOperation() {
+  activeAiController = new AbortController();
+  return activeAiController.signal;
+}
 function startAiProgress(id, estSec, stages) {
   const el = $(id);
   if (!el) return { done() {}, fail() {}, phase() {}, note() {} };
+  let cancelBtn = el.querySelector(".ai-cancel-btn");
+  if (!cancelBtn) {
+    cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline btn-sm ai-cancel-btn";
+    cancelBtn.textContent = "取消";
+    cancelBtn.style.marginTop = "8px";
+    el.appendChild(cancelBtn);
+  }
+  cancelBtn.classList.remove("hidden");
+  cancelBtn.disabled = false;
+  cancelBtn.onclick = () => {
+    cancelBtn.disabled = true;
+    if (activeAiController) activeAiController.abort();
+  };
   const fill = el.querySelector(".ai-progress-bar i");
   const label = el.querySelector(".ai-progress-label");
   clearInterval(el._aiTimer);
@@ -107,12 +127,14 @@ function startAiProgress(id, estSec, stages) {
       el._aiTimer = setInterval(tick2, 200);
     },
     done() {
+      cancelBtn.classList.add("hidden");
       clearInterval(el._aiTimer);
       if (fill) fill.style.width = "100%";
       if (label) label.textContent = "完成（100%）";
       setTimeout(() => el.classList.add("hidden"), 600);
     },
     fail() {
+      cancelBtn.classList.add("hidden");
       clearInterval(el._aiTimer);
       el.classList.add("hidden");
     },
@@ -556,17 +578,17 @@ const isRateLimitErr = (err) => err?.status === 429 || /429|quota|RESOURCE_EXHAU
 
 /* ---------- Gemini JSON 共用處理：強制格式、壞掉修復、錯誤改白話 ---------- */
 const geminiStringSchema = { type: "STRING" };
-const geminiObjectSchema = (props) => ({ type: "OBJECT", properties: props });
+const geminiObjectSchema = (props, required) => ({ type: "OBJECT", properties: props, ...(required ? { required } : {}) });
 const GEMINI_SCHEMAS = {
   extract: geminiObjectSchema({
     summary: geminiStringSchema,
     items: { type: "ARRAY", items: geminiObjectSchema({
       term: geminiStringSchema, meaning_hint: geminiStringSchema, context_original: geminiStringSchema,
-    }) },
-  }),
+    }, ["term"]) },
+  }, ["items"]),
   verify: geminiObjectSchema({
     suspicious: { type: "ARRAY", items: geminiStringSchema },
-  }),
+  }, ["suspicious"]),
   card: geminiObjectSchema({
     summary: geminiStringSchema,
     items: { type: "ARRAY", items: geminiObjectSchema({
@@ -577,8 +599,8 @@ const GEMINI_SCHEMAS = {
       study_strategy: geminiStringSchema, secondary_meaning: geminiStringSchema, polysemy: geminiStringSchema,
       word_family: geminiStringSchema, confusable_words: geminiStringSchema, collocations: geminiStringSchema,
       is_essay_vocab: { type: "BOOLEAN" }, essay_template: geminiStringSchema,
-    }) },
-  }),
+    }, ["term"]) },
+  }, ["items"]),
   backfill: geminiObjectSchema({
     items: { type: "ARRAY", items: geminiObjectSchema({
       term: geminiStringSchema, base_term: geminiStringSchema, pos: geminiStringSchema,
@@ -587,9 +609,9 @@ const GEMINI_SCHEMAS = {
       collocations: geminiStringSchema, cloze_sentence: geminiStringSchema,
       confusable_examples: { type: "ARRAY", items: geminiObjectSchema({
         term: geminiStringSchema, example: geminiStringSchema,
-      }) },
-    }) },
-  }),
+      }, ["term"]) },
+    }, ["term"]) },
+  }, ["items"]),
 };
 
 /* ---------- 模型資訊、今日請求計數（本機估算）、失敗原因 ---------- */
@@ -622,13 +644,25 @@ function loadModelUsage(apiKey) {
   if (apiKey && !data.keyFp) data.keyFp = fp;
   return data;
 }
-function countModelRequest(modelId, apiKey) {
-  if (!MODEL_INFO[modelId]) return;
-  const data = loadModelUsage(apiKey);
-  data.counts[modelId] = (data.counts[modelId] || 0) + 1;
+function saveModelUsage(data) {
   try { localStorage.setItem("gsat_model_usage", JSON.stringify(data)); } catch (e) { /* 存不了就只顯示 */ }
   renderModelUsage();
 }
+function countModelRequest(modelId, apiKey) {
+  if (!MODEL_INFO[modelId]) return;
+  const data = loadModelUsage(apiKey);
+  data.counts[modelId] = Math.min(MODEL_INFO[modelId].dailyLimit, (data.counts[modelId] || 0) + 1);
+  saveModelUsage(data);
+}
+function markModelExhausted(modelId, apiKey) {
+  if (!MODEL_INFO[modelId]) return;
+  const data = loadModelUsage(apiKey);
+  data.counts[modelId] = MODEL_INFO[modelId].dailyLimit;
+  data.exhausted = data.exhausted || {};
+  data.exhausted[modelId] = true;
+  saveModelUsage(data);
+}
+const isDailyQuotaErr = (err) => err?.status === 429 && !(/PerMinute|per minute|RATE_LIMIT/i.test(String(err?.message||"")+" "+String(err?.details||"")) && !/PerDay|per day/i.test(String(err?.message||"")+" "+String(err?.details||"")));
 function renderModelUsage() {
   const el = $("modelUsage");
   if (!el) return;
@@ -636,11 +670,11 @@ function renderModelUsage() {
   const lines = Object.entries(MODEL_INFO).map(([id, info]) => {
     const used = data.counts[id] || 0;
     const left = Math.max(0, info.dailyLimit - used);
-    const warn = left <= 0 ? "（今天額度可能用完了）" : "";
+    const warn = data.exhausted?.[id] ? "（今天額度已用完）" : (left <= 0 ? "（今天額度可能用完了）" : "");
     return `${info.label}（${info.strength}）：今天已用 ${used}／${info.dailyLimit} 次，剩約 ${left} 次${warn}`;
   });
   el.innerHTML = lines.join("<br>")
-    + "<br>次數是這支手機自己算的估算（抓字、生成、核對、補齊都算），換 Key 或在別的地方用過同一把 Key，實際額度可能不同。額度每天太平洋時間午夜重置（台灣下午 3–4 點）。";
+    + "<br>次數是這支手機自己算的估算（成功才扣次數，伺服器忙、網路失敗、Key 錯誤不扣；抓字、生成、核對、補齊都算），換 Key 或在別的地方用過同一把 Key，實際額度可能不同。額度每天太平洋時間午夜重置（台灣下午 3–4 點）。";
 }
 const isFatalKeyErr = (err) => /API key not valid|API_KEY_INVALID|invalid api key|API key expired/i.test(String(err?.message || "") + " " + String(err?.code || ""));
 function friendlyGeminiError(err) {
@@ -648,6 +682,8 @@ function friendlyGeminiError(err) {
   const detail = msg + " " + String(err?.code || "") + " " + String(err?.details || "");
   const who = err?.model ? `${modelLabel(err.model)}：` : "";
   if (err?.isDetailedList) return msg;
+  if (err?.isCancelled) return `${who}已取消這次辨識／生成，沒有繼續等待。下一步：需要時再按一次開始。`;
+  if (err?.isTimeout) return `${who}等太久沒有回應，已自動停止，不會一直卡住（這次不扣次數）。下一步：檢查網路後再試，或改用自動／其他模型。`;
   if (err?.isBadJson || /JSON|double-quoted|Unexpected token|Unexpected end/i.test(msg)) {
     return `${who}AI 回傳格式壞掉，自動重試後還是失敗。下一步：再按一次辨識；一直失敗就換一個抓字模型或換一張照片。`;
   }
@@ -744,15 +780,54 @@ function geminiCandidateText(body) {
   return body?.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
 }
 
+
+function aiTimeoutError(modelName) {
+  const e = new Error("等太久沒有回應");
+  e.isTimeout = true; e.model = modelName; return e;
+}
+function aiCancelError(modelName) {
+  const e = new Error("已取消");
+  e.isCancelled = true; e.model = modelName; return e;
+}
+async function fetchGemini(url, options, timeoutMs, modelName) {
+  const ctrl = new AbortController();
+  const external = activeAiController?.signal;
+  let timedOut = false;
+  const onAbort = () => ctrl.abort();
+  if (external) {
+    if (external.aborted) throw aiCancelError(modelName);
+    external.addEventListener("abort", onAbort, { once: true });
+  }
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } catch (e) {
+    if (external?.aborted) throw aiCancelError(modelName);
+    if (timedOut) throw aiTimeoutError(modelName);
+    e.model = modelName; throw e;
+  } finally {
+    clearTimeout(timer);
+    if (external) external.removeEventListener("abort", onAbort);
+  }
+}
+function noteGeminiResponse(modelName, apiKey, res, body) {
+  if (res.ok) { countModelRequest(modelName, apiKey); return; }
+  if (res.status === 429) {
+    const err = { status: 429, message: body?.error?.message || "", details: JSON.stringify(body?.error?.details || "") };
+    if (isDailyQuotaErr(err)) markModelExhausted(modelName, apiKey);
+  }
+  /* 500/503、Key 錯誤、權限、模型沒開通、格式設定被拒：不扣次數 */
+}
+
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
   const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
   let useSchema = !!schema;
   let lastErr = null;
+  const timeoutMs = opts.timeoutMs || ((opts.schema === "card" || opts.schema === "backfill") ? 45000 : 60000);
   for (let attempt = 0; attempt < 3; attempt++) {
     let gRes, body;
-    countModelRequest(modelName, apiKey);
     try {
-      gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      gRes = await fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -762,8 +837,9 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
             ...(useSchema ? { responseSchema: schema } : {}),
           },
         }),
-      });
+      }, timeoutMs, modelName);
       body = await gRes.json().catch(() => ({}));
+      noteGeminiResponse(modelName, apiKey, gRes, body);
     } catch (e) {
       e.model = modelName;
       lastErr = e;
@@ -790,7 +866,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       e.model = modelName;
       lastErr = e;
       /* 格式壞掉：允許重試的路徑（生成/手動/補齊）自動再請求一次 */
-      if (opts.retryOnBadJson && attempt < 2) continue;
+      if (opts.retryOnBadJson && attempt < 1) continue;
       throw e;
     }
   }
@@ -799,7 +875,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
 
 /* 串流生成：邊收邊把完整的 item 物件解析出來，逐張回呼顯示 */
 async function callGeminiJsonStream(apiKey, parts, onItem) {
-  const doFetch = (useSchema) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
+  const doFetch = (useSchema) => fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -809,15 +885,15 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
         ...(useSchema ? { responseSchema: GEMINI_SCHEMAS.card } : {}),
       },
     }),
-  });
-  countModelRequest("gemini-3.5-flash-lite", apiKey);
+  }, 45000, "gemini-3.5-flash-lite");
   let res = await doFetch(true);
   if (!res.ok && res.status === 400) {
     const body = await res.clone().json().catch(() => ({}));
-    if (!/API key/i.test(body.error?.message || "")) { countModelRequest("gemini-3.5-flash-lite", apiKey); res = await doFetch(false); }
+    if (!/API key/i.test(body.error?.message || "")) res = await doFetch(false);
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    noteGeminiResponse("gemini-3.5-flash-lite", apiKey, res, body);
     const err = new Error(body.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = body.error?.status || "";
@@ -825,7 +901,9 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
     err.model = "gemini-3.5-flash-lite";
     throw err;
   }
+  countModelRequest("gemini-3.5-flash-lite", apiKey);
   let finishReason = "";
+  let skipped = 0;
   let buf = "";
   let scanPos = 0;
   let emitted = 0;
@@ -849,8 +927,9 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
       if (end < 0) break; /* 物件還沒收完，等下一段 */
       try {
         const obj = parseGeminiJsonText(buf.slice(i, end + 1), true);
-        if (obj && obj.term) { emitted++; onItem(obj); }
-      } catch (e) { /* 這張格式壞了，跳過，之後逐張補生成 */ }
+        if (obj && obj.term) { if (onItem(obj) !== false) emitted++; }
+        else skipped++;
+      } catch (e) { skipped++; /* 這張格式壞了，記錄後逐張補生成 */ }
       i = end + 1;
       scanPos = i;
     }
@@ -860,13 +939,27 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
     finishReason = body.candidates?.[0]?.finishReason || "";
     buf = geminiCandidateText(body);
     scanItems();
-    return { emitted, finishReason };
+    return { emitted, finishReason, skipped };
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let sseBuf = "";
   for (;;) {
-    const { done, value } = await reader.read();
+    let chunkResult;
+    try {
+      chunkResult = await Promise.race([
+        reader.read(),
+        sleepMs(20000).then(() => { throw aiTimeoutError("gemini-3.5-flash-lite"); }),
+        ...(activeAiController ? [new Promise((_, reject) => {
+          if (activeAiController.signal.aborted) reject(aiCancelError("gemini-3.5-flash-lite"));
+          else activeAiController.signal.addEventListener("abort", () => reject(aiCancelError("gemini-3.5-flash-lite")), { once: true });
+        })] : []),
+      ]);
+    } catch (e) {
+      try { await reader.cancel(); } catch (_) {}
+      throw e;
+    }
+    const { done, value } = chunkResult;
     if (done) break;
     sseBuf += decoder.decode(value, { stream: true });
     const lines = sseBuf.split("\n");
@@ -885,7 +978,7 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
     scanItems();
   }
   scanItems();
-  return { emitted, finishReason };
+  return { emitted, finishReason, skipped };
 }
 
 async function runExtraction() {
@@ -898,6 +991,7 @@ async function runExtraction() {
   state.suspiciousUids = [];
   state.verifyDone = false;
   state.extractSummaryBase = "";
+  beginAiOperation();
   const progress = startAiProgress("extractProgress", imgCount > 1 ? 20 : 12, [
     [0, "上傳圖片中"], [0.15, wordListMode ? "第一段：抓全部單字中" : "第一段：抓標記單字中"], [0.95, "快好了"],
   ]);
@@ -1130,36 +1224,8 @@ ${jsonTail}`;
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
 
-    /* 核對（只限訂正辨識）：與第二段平行跑，逐個檢查是否真的有紅筆/螢光筆標記。
-       只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
-    if (!wordListMode && !allStrong) {
-      const verifyPrompt = `你是核對員。附圖是同一張照片切成的上/中/下放大區塊（有重疊）。下面清單是辨識出的單字，請逐個在圖裡找到每個字，檢查它有沒有被紅筆或螢光筆標記。只要清單裡有字沒被標記，就列出來。
-標記算：螢光筆塗在字上、紅筆底線、紅筆圈字。
-不算：只有鉛筆/黑筆/藍筆、紅筆箭頭穿過、字底下的紅筆手寫字（那可能是下方單字的註解）、旁邊的字被塗但這個字沒塗。
-清單：${JSON.stringify(terms.map((t) => ({ term: t.term, variants: t.variants || [t.term] })))}
-請只回傳純 JSON：{"suspicious":["沒被標記的字"]}，全部有標記就回傳 {"suspicious":[]}。`;
-      callGeminiJson(apiKey, [
-        { text: verifyPrompt },
-        ...(verifyCrops.length
-          ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
-          : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
-      ], "gemini-3.5-flash-lite", { schema: "verify" }).then((data) => {
-        const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
-        const uids = [];
-        for (const name of bad) {
-          const key = normTermKey(name);
-          const ti = terms.findIndex((t) => normTermKey(t.term) === key
-            || (t.variants || []).some((v) => normTermKey(v) === key));
-          if (ti >= 0 && !uids.includes(ti)) uids.push(ti);
-        }
-        state.suspiciousUids = uids;
-        state.verifyDone = true;
-        refreshExtractSummary();
-      }).catch(() => { /* 核對失敗默默跳過，保留原提醒 */ });
-    }
-
     /* 第二段：分批平行生成完整卡片，完成一批就填一批 */
-    progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
+    progress.phase(`第二段：生成 0/${terms.length} 張卡片中（第 1 次嘗試）`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
 1. **動詞一律輸出原形（base form），不可保留原句或 variants 的變化形**：不論原句或 variants 是過去式、過去分詞、現在分詞或第三人稱單數，term 都要寫原形，例如 assigned→assign、took/taking/taken/takes→take、went/gone→go；片語中的動詞也用原形，例如 took off→take off、looked forward to→look forward to（保留完整搭配結構，如 take ... into account）。variants 只是同一個字在不同區塊抓到的寫法變形，用來判斷是哪個字，不是 term 的候選寫法。**例外：詞性判定為 adj. 的 ed/ing 形容詞保留原樣**（interested、interesting、bored、tired），只有詞性是動詞（v.）時才還原；被動用法裡的過去分詞仍是動詞，要還原原形。複數名詞還原單數。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
@@ -1173,9 +1239,9 @@ ${jsonTail}`;
     let lastGenErr = "";
     const fillOne = (gen) => {
       const genKey = normTermKey(gen.term);
-      let idx = state.extractedItems.findIndex((x) => x._pending && normTermKey(x.term) === genKey);
-      if (idx < 0) idx = state.extractedItems.findIndex((x) => x._pending);
-      if (idx < 0) return;
+      const idx = state.extractedItems.findIndex((x) => x._pending && (normTermKey(x.term) === genKey
+        || (terms[x._uid]?.variants || []).some((v) => normTermKey(v) === genKey)));
+      if (idx < 0) return false; /* 對不上就當缺卡，不亂塞到別張 */
       const cur = state.extractedItems[idx];
       /* 採用第二段依原句判斷的寫法；使用者已手改過 term 就保留手改的 */
       const chosenTerm = (!cur._edited?.term && genKey && genKey === normTermKey(cur.term))
@@ -1188,59 +1254,107 @@ ${jsonTail}`;
       state.extractedItems[idx] = merged;
       updateExtractCardDom(idx);
       doneCount++;
-      progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
+      progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中（第 1 次嘗試）`, 15);
+      return true;
     };
     /* 一次生成全部單字，串流逐張填入 */
+    const missingTerms = () => terms.filter((t, ti) =>
+      state.extractedItems.some((x) => x._pending && x._uid === ti));
     let streamErr = null;
+    let streamReason = "";
     try {
-      await callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(terms) }], fillOne);
+      const streamResult = await callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(terms) }], fillOne);
+      if (streamResult.finishReason === "MAX_TOKENS") streamReason = "AI 回傳太長被截斷";
+      else if (streamResult.finishReason === "SAFETY" || streamResult.finishReason === "RECITATION") streamReason = "AI 沒有回傳完整內容（被安全機制擋下）";
+      else if (streamResult.skipped) streamReason = `有 ${streamResult.skipped} 張回傳格式壞掉或對不上單字`;
+      else if (missingTerms().length) streamReason = "AI 漏回了這幾張";
     } catch (err) {
       streamErr = err;
+      streamReason = friendlyGeminiError(err);
     }
     /* 串流結束後檢查還沒填的卡：先整批補一次，還缺就逐張補，
        已生成好的保留，壞一張不會整批失敗 */
-    const missingTerms = () => terms.filter((t, ti) =>
-      state.extractedItems.some((x) => x._pending && x._uid === ti));
-    if (missingTerms().length) {
+    const supplementDeadline = Date.now() + 60000;
+    if (missingTerms().length && !streamErr?.isCancelled) {
       const missing = missingTerms();
       progress.note(isRateLimitErr(streamErr)
         ? `請求太頻繁，等待後補生成剩餘 ${missing.length} 張…`
         : `補生成剩餘 ${missing.length} 張卡片中…`);
-      await sleepMs(isRateLimitErr(streamErr) ? 8000 : 2000);
+      await sleepMs(Math.min(isRateLimitErr(streamErr) ? 8000 : 2000, Math.max(0, supplementDeadline - Date.now())));
       progress.note("");
-      progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中`, 15);
+      progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中（第 2 次嘗試）`, 15);
       try {
         const data = await callGeminiJson(apiKey,
           [{ text: cardRules + "\n輸入清單：" + JSON.stringify(missing) }],
-          "gemini-3.5-flash-lite", { schema: "card" });
+          "gemini-3.5-flash-lite", { schema: "card", timeoutMs: Math.max(5000, Math.min(45000, supplementDeadline - Date.now())) });
         for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
-        streamErr = missingTerms().length ? new Error("生成結果不完整") : null;
+        if (missingTerms().length) { streamErr = new Error("生成結果不完整"); streamReason = "補生成後 AI 還是漏回或格式壞掉"; }
+        else { streamErr = null; streamReason = ""; }
       } catch (err) {
-        streamErr = err;
+        streamErr = err; streamReason = friendlyGeminiError(err);
       }
     }
-    for (let round = 0; round < 2 && missingTerms().length; round++) {
-      for (const term of missingTerms()) {
-        progress.phase(`第二段：逐張補生成「${term.term}」中`, 15);
-        try {
-          const data = await callGeminiJson(apiKey,
-            [{ text: cardRules + "\n輸入清單：" + JSON.stringify([term]) }],
-            "gemini-3.5-flash-lite", { schema: "card", retryOnBadJson: true });
-          for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
-          if (!missingTerms().some((t) => t.term === term.term)) streamErr = null;
-        } catch (err) {
-          streamErr = err;
-          if (isRateLimitErr(err)) await sleepMs(8000);
-        }
+    const perCardList = missingTerms();
+    for (let ci = 0; ci < perCardList.length && missingTerms().length; ci++) {
+      const term = perCardList[ci];
+      if (!missingTerms().some((t) => t.term === term.term)) continue;
+      if (streamErr?.isCancelled) break;
+      if (Date.now() >= supplementDeadline) { streamReason = "補生成已達 60 秒上限，先停下來避免一直等"; break; }
+      progress.phase(`第二段：逐張補生成第 ${ci + 1}／${perCardList.length} 張「${term.term}」中（最後一次嘗試）`, 15);
+      try {
+        const data = await callGeminiJson(apiKey,
+          [{ text: cardRules + "\n輸入清單：" + JSON.stringify([term]) }],
+          "gemini-3.5-flash-lite", { schema: "card", timeoutMs: Math.max(5000, Math.min(45000, supplementDeadline - Date.now())) });
+        for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
+        if (!missingTerms().some((t) => t.term === term.term)) { streamErr = null; streamReason = ""; }
+        else streamReason = "AI 漏回這張，或回傳的單字對不上";
+      } catch (err) {
+        streamErr = err; streamReason = friendlyGeminiError(err);
+        if (err?.isCancelled) break;
+        if (isRateLimitErr(err)) await sleepMs(Math.min(8000, Math.max(0, supplementDeadline - Date.now())));
       }
-      if (missingTerms().length && round === 0) await sleepMs(3000);
     }
     if (missingTerms().length) {
       failedBatches = 1;
-      lastGenErr = friendlyGeminiError(streamErr);
+      lastGenErr = streamReason || friendlyGeminiError(streamErr);
+      const missingNames = missingTerms().map((t) => t.term).join("、");
       state.extractedItems.forEach((cur, idx) => {
-        if (cur._pending) { cur._pending = false; cur._genError = lastGenErr; updateExtractCardDom(idx); }
+        if (cur._pending) {
+          cur._pending = false;
+          cur._genError = `這張沒生成出來：${lastGenErr}。單字已保留，可手動補意思，或重新辨識一次。`;
+          updateExtractCardDom(idx);
+        }
       });
+      stage1.summary = (stage1.summary || "") + `（${missingNames} 沒生成出來：${lastGenErr}）`;
+    }
+/* 核對（只限訂正辨識）：生成完成後才跑，不搶生成額度，逐個檢查是否真的有紅筆/螢光筆標記。
+       只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
+    if (!wordListMode && !allStrong && !streamErr?.isCancelled) {
+      const verifyPrompt = `你是核對員。附圖是同一張照片切成的上/中/下放大區塊（有重疊）。下面清單是辨識出的單字，請逐個在圖裡找到每個字，檢查它有沒有被紅筆或螢光筆標記。只要清單裡有字沒被標記，就列出來。
+標記算：螢光筆塗在字上、紅筆底線、紅筆圈字。
+不算：只有鉛筆/黑筆/藍筆、紅筆箭頭穿過、字底下的紅筆手寫字（那可能是下方單字的註解）、旁邊的字被塗但這個字沒塗。
+清單：${JSON.stringify(terms.map((t) => ({ term: t.term, variants: t.variants || [t.term] })))}
+請只回傳純 JSON：{"suspicious":["沒被標記的字"]}，全部有標記就回傳 {"suspicious":[]}。`;
+      progress.phase("核對標記中", 15);
+      try {
+        const data = await callGeminiJson(apiKey, [
+        { text: verifyPrompt },
+        ...(verifyCrops.length
+          ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
+          : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
+        ], "gemini-3.5-flash-lite", { schema: "verify", timeoutMs: 30000 });
+        const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
+        const uids = [];
+        for (const name of bad) {
+          const key = normTermKey(name);
+          const ti = terms.findIndex((t) => normTermKey(t.term) === key
+            || (t.variants || []).some((v) => normTermKey(v) === key));
+          if (ti >= 0 && !uids.includes(ti)) uids.push(ti);
+        }
+        state.suspiciousUids = uids;
+        state.verifyDone = true;
+        refreshExtractSummary();
+      } catch (e) { if (e?.isCancelled) throw e; /* 核對失敗默默跳過，保留原提醒 */ }
     }
     state.extractSummaryBase = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     refreshExtractSummary();
@@ -1318,6 +1432,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
   const btn = $(btnId);
   btn.disabled = true;
   btn.textContent = "生成中...";
+  beginAiOperation();
   const progress = startAiProgress(btnId === "homeWordAddBtn" ? "homeGenProgress" : "libraryGenProgress", 12, [
     [0, "生成單字卡中"], [0.6, "整理考點中"], [0.95, "快好了，整理最後結果中"],
   ]);
@@ -1455,6 +1570,7 @@ async function runBackfill() {
   backfillRunning = true;
   const btn = $("backfillBtn");
   if (btn) btn.disabled = true;
+  beginAiOperation();
   const progress = startAiProgress("backfillProgress", Math.max(15, batches.length * 12), [[0, "補齊舊卡中"]]);
   let doneCards = 0, filledCards = 0, failedCards = 0, lastFailReason = "";
   const setStatus = () => { if (status) status.textContent = `補齊中 ${doneCards}/${targets.length} 張…`; };
@@ -2062,6 +2178,18 @@ const CHANGELOG = [
       "卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite，生成失敗也會寫明原因。",
     ],
     note: "注意：次數是估算，換 Key 或在別的地方用過同一把 Key，實際額度可能不同。更新後請滑掉重開一次。",
+  },
+  {
+    version: 15,
+    date: "2026-12-22",
+    time: "16:40",
+    items: [
+      "辨識和生成不會再一直卡住：等太久會自動停止並寫明原因，進度旁邊也可以按「取消」。",
+      "卡片補生成變快：只補缺少的卡、最多補 60 秒，進度會顯示補到第幾張；補不出來的卡會寫明是哪個字、為什麼失敗，單字會保留。",
+      "請求次數改成成功才扣：Google 伺服器忙、網路失敗、Key 錯誤、模型沒開通都不扣次數；今天額度真的用完會直接標示。",
+      "核對標記改在卡片生成完才跑，不會跟生成搶額度；其他功能沒有變。",
+    ],
+    note: "注意：次數仍是手機自己算的估算。更新後請滑掉重開一次。",
   },
 ];
 

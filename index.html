@@ -259,7 +259,7 @@
         </div>
         <div class="first-intro-section">
           <h3>1. 拍照訂正</h3>
-          <p>拍紅筆或螢光筆標記的考卷，網站會抓出單字和片語，做成字卡。整張單字表可以用「單字清單辨識」。抓字模型預設「自動」：先用最準的 Gemini 4 Hydrogen（每天免費 20 次），用完或失敗自動換次準的 Gemini 3.8 Flash（每天 20 次，額度分開算），再不行換額度最多的 3.5 Flash Lite（每天 500 次，抓字會切圖核對）。也可以在拍照頁自己選一個模型，只用那個。拍照頁會顯示每個模型今天已用幾次、還剩幾次；失敗時會寫明原因和下一步。卡片內容生成固定用 Lite。存入前請自己檢查，辨識可能多抓或漏抓；原圖會存在「訂正原圖」。</p>
+          <p>拍紅筆或螢光筆標記的考卷，網站會抓出單字和片語，做成字卡。整張單字表可以用「單字清單辨識」。抓字模型預設「自動」：先用最準的 Gemini 4 Hydrogen（每天免費 20 次），用完或失敗自動換次準的 Gemini 3.8 Flash（每天 20 次，額度分開算），再不行換額度最多的 3.5 Flash Lite（每天 500 次，抓字會切圖核對）。也可以在拍照頁自己選一個模型，只用那個。拍照頁會顯示每個模型今天已用幾次、還剩幾次；失敗時會寫明原因和下一步；次數成功才扣，伺服器忙不扣。辨識或生成等太久會自動停止，也可以按「取消」，不會一直卡住。卡片內容生成固定用 Lite。存入前請自己檢查，辨識可能多抓或漏抓；原圖會存在「訂正原圖」。</p>
         </div>
         <div class="first-intro-section">
           <h3>2. 複習字卡</h3>
@@ -353,7 +353,7 @@
   <script src="./js/storage.js?v=20261220flip1"></script>
   <script src="./js/spotify.js?v=20261220e"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
-  <script src="./js/app.js?v=20261222modelsel1"></script>
+  <script src="./js/app.js?v=20261222genopt1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
 </body>
 </html>
