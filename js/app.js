@@ -180,19 +180,6 @@ async function waitSpotifyCheck() {
   ]);
 }
 if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
-// 估計朗讀長度，在結束前約 1 秒先送續播，讓 iOS 音樂淡入被最後幾個字蓋住
-function scheduleResumeEarly(token, list) {
-  if (!window.SpotifyResume) return;
-  const estMs = list.reduce((sum, u) => {
-    const text = String(u.text || "");
-    const zh = (text.match(/[\u4e00-\u9fff]/g) || []).length;
-    const other = Math.max(0, text.length - zh);
-    return sum + (zh * 240 + other * 75) / (u.rate || 1);
-  }, 0);
-  setTimeout(() => {
-    if (token === speakToken && window.SpotifyResume) SpotifyResume.resumeEarly();
-  }, Math.max(0, Math.max(600, estMs) - 1000));
-}
 async function speakUtterances(list) {
   const token = ++speakToken;
   await waitSpotifyCheck();
@@ -215,7 +202,6 @@ async function speakUtterances(list) {
     }
     window.speechSynthesis.speak(utter);
   });
-  scheduleResumeEarly(token, list);
   // 保險：iPhone 多段朗讀有時不觸發最後一段的結束事件，定時確認唸完就續播
   const startedAt = Date.now();
   const watchdog = setInterval(() => {

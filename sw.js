@@ -18,9 +18,9 @@ const APP_SHELL = [
   "./js/spotify.js",
   "./js/ceec-levels.js?v=20261220e",
   "./js/ceec-levels.js",
-  "./js/app.js?v=20261222resume1s1",
-  "./js/review.js?v=20261222resume1s1",
-  "./js/quiz.js?v=20261222resume1s1",
+  "./js/app.js?v=20261222spotifyrevert1",
+  "./js/review.js?v=20261222spotifyrevert1",
+  "./js/quiz.js?v=20261222spotifyrevert1",
   "./js/theme.js?v=20261220dark",
   "./js/pull-refresh.js?v=20261222pullarrow1",
   "./js/offline.js?v=20261222offline1"
