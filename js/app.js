@@ -2224,7 +2224,8 @@ initFirstIntro();
 /* 更新提醒：每次網站更新在 CHANGELOG 尾端加一筆（version 遞增，date 加上推送的實際時間 time，如「03:33」），
    並同步換 index.html 裡 app.js 的版本參數破快取。
    手機只存看過的版本（gsat_seen_update_version），只跳沒看過的更新，
-   跳過多次會合併成一次；一顯示就記為看過，不用等按「知道了」。 */
+   跳過多次會合併成一次；一顯示就記為看過，不用等按「知道了」。
+   新增功能在該筆加 feature: true，重點整理會用紅字標出；必做用 must，一樣紅字置頂。 */
 const CHANGELOG = [
   {
     version: 2,
@@ -2240,6 +2241,7 @@ const CHANGELOG = [
   },
   {
     version: 3,
+    feature: true,
     date: "2026-12-20",
     time: "22:45",
     summary: "測驗可續做、分單字／片語；字庫可排序、合併重複卡。",
@@ -2254,6 +2256,7 @@ const CHANGELOG = [
   },
   {
     version: 4,
+    feature: true,
     date: "2026-12-20",
     time: "22:49",
     summary: "測驗新增今日／累積錯題清單，可重測。",
@@ -2289,6 +2292,7 @@ const CHANGELOG = [
   },
   {
     version: 11,
+    feature: true,
     date: "2026-12-21",
     time: "00:43",
     summary: "複習一輪制，離開再進來接著刷。",
@@ -2302,6 +2306,7 @@ const CHANGELOG = [
   },
   {
     version: 12,
+    feature: true,
     date: "2026-12-21",
     time: "01:15",
     summary: "首頁有「使用介紹」按鈕。",
@@ -2313,6 +2318,7 @@ const CHANGELOG = [
   },
   {
     version: 14,
+    feature: true,
     date: "2026-12-22",
     time: "16:17",
     summary: "拍照可選抓字模型、看今日次數，失敗會寫原因。",
@@ -2337,6 +2343,7 @@ const CHANGELOG = [
   },
   {
     version: 16,
+    feature: true,
     date: "2026-12-22",
     time: "16:58",
     summary: "卡片可按星星，字庫／複習有「標記單字」。",
@@ -2348,6 +2355,7 @@ const CHANGELOG = [
   },
   {
     version: 17,
+    feature: true,
     date: "2026-12-22",
     time: "19:14",
     summary: "錯題可測常錯10／20題；一般測驗一輪不重複。",
@@ -2432,7 +2440,15 @@ function initUpdateReminder() {
   }
   const intro = document.createElement("p"); intro.className = "apikey-guide-intro"; intro.textContent = "重點整理："; body.appendChild(intro);
   const sumUl = document.createElement("ul"); sumUl.className = "apikey-guide-steps";
-  [...new Set(unseen.map((e) => e.summary).filter(Boolean))].forEach((t) => { const li = document.createElement("li"); li.textContent = t; sumUl.appendChild(li); });
+  const seenSummaries = new Set();
+  unseen.forEach((e) => {
+    if (!e.summary || seenSummaries.has(e.summary)) return;
+    seenSummaries.add(e.summary);
+    const li = document.createElement("li");
+    if (e.feature) { li.style.cssText = "color:#c62828;font-weight:700;"; li.textContent = `新增功能：${e.summary}`; }
+    else li.textContent = e.summary;
+    sumUl.appendChild(li);
+  });
   body.appendChild(sumUl);
   const details = document.createElement("details");
   const summaryEl = document.createElement("summary"); summaryEl.textContent = "看詳細更新"; summaryEl.style.cssText = "cursor:pointer;margin:10px 0;"; details.appendChild(summaryEl);
