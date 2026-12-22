@@ -1691,7 +1691,7 @@ function backfillInput(card, needs) {
 }
 
 function backfillPrompt(input, mustFill) {
-  return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\n這是逐張重試：needs 裡每個欄位都必須填內容，不可回空字串（split_sentence 的 original_sentence 沒有原文時可空，但 example_sentence 必須填；term_base 若已是原形、形容詞或名詞，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
+  return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\nneeds 裡每個欄位都必須填內容，不可回空字串（split_sentence 的 original_sentence 沒有原文時可空，但 example_sentence 必須填；term_base 若已是原形、形容詞或名詞，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
 規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形或是名詞也回空字串。term 欄位一律原樣回輸入的 term，不要改。
 請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
@@ -1705,9 +1705,18 @@ async function runBackfill() {
   const targets = VocabStore.getCards().filter((c) => backfillNeeds(c).length);
   const status = $("backfillStatus");
   if (!targets.length) { if (status) status.textContent = "全部卡片都完整，不用補。"; showToast("全部卡片都完整，不用補"); return; }
+  const scan = { missing: 0, split: 0, verb: 0, confusable: 0 };
+  for (const c of targets) {
+    const n = backfillNeeds(c);
+    if (n.includes("split_sentence")) scan.split++;
+    if (n.includes("term_base")) scan.verb++;
+    if (n.includes("confusable_examples")) scan.confusable++;
+    if (n.some((f) => !["split_sentence", "term_base", "confusable_examples"].includes(f))) scan.missing++;
+  }
+  const scanText = `掃描結果：缺內容 ${scan.missing} 張、要拆原文／例句 ${scan.split} 張、動詞原形檢查 ${scan.verb} 張、缺易混淆例句 ${scan.confusable} 張`;
   const batches = [];
-  for (let i = 0; i < targets.length; i += 4) batches.push(targets.slice(i, i + 4));
-  if (!confirm(`有 ${targets.length} 張卡缺內容，將用你的 Gemini API Key 補齊（約 ${batches.length} 次請求，補不到的會逐張再試一次）。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
+  for (let i = 0; i < targets.length; i += 10) batches.push(targets.slice(i, i + 10));
+  if (!confirm(`${scanText}。\n共 ${targets.length} 張，將用你的 Gemini API Key 分 ${batches.length} 批補齊（約 ${batches.length} 次請求）。補不到的直接跳過並列出原因，不逐張重試。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
   backfillRunning = true;
   const btn = $("backfillBtn");
   if (btn) btn.disabled = true;
@@ -1715,7 +1724,7 @@ async function runBackfill() {
   const progress = startAiProgress("backfillProgress", Math.max(15, batches.length * 12), [[0, "補齊舊卡中"]]);
   /* 每張卡的結果：filledFields 有補到的欄位、remaining 還缺的、reason 原因 */
   const results = new Map(targets.map((c) => [Number(c.id), {
-    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "", retried: false,
+    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "", 
   }]));
   let doneCards = 0;
   const setStatus = () => { if (status) status.textContent = `補齊中 ${doneCards}/${targets.length} 張…`; };
@@ -1757,67 +1766,29 @@ async function runBackfill() {
   };
   const requestItems = async (input, mustFill) => {
     const data = await callGeminiJson(apiKey, [{ text: backfillPrompt(input, mustFill) }],
-      "gemini-3.5-flash-lite", { schema: "backfill", retryOnBadJson: mustFill });
+      "gemini-3.5-flash-lite", { schema: "backfill", retryOnBadJson: false });
     const items = Array.isArray(data) ? data : (data.items || data.cards || data.results || []);
     return Array.isArray(items) ? items : [];
   };
-  /* 逐張重試一次：只送還缺的欄位，要求每個都必須填 */
-  const retryCard = async (card) => {
-    const r = results.get(Number(card.id));
-    if (!r || r.retried || !r.remaining.length) return;
-    r.retried = true;
-    /* 已合併進原形卡的，改補原形卡還缺的欄位 */
-    const fresh = currentCard(card.id) || currentCard(r.card?.id) || card;
-    try {
-      const items = await requestItems([backfillInput(fresh, r.remaining)], true);
-      const gen = items.find((it) => String(it.term || "").trim().toLowerCase() === String(fresh.term || "").trim().toLowerCase())
-        || (items.length === 1 ? items[0] : null);
-      applyGen(fresh, gen, gen ? null : new Error("AI 回傳對不上單字"), card.id);
-      if (!gen) r.reason = "逐張重試後，AI 回傳還是對不上單字";
-      else if (r.remaining.length) r.reason = "逐張重試後仍未補齊：" + r.reason;
-    } catch (err) {
-      r.remaining = backfillNeeds(currentCard(card.id) || fresh);
-      r.reason = "逐張重試失敗：" + friendlyGeminiError(err);
-      if (isRateLimitErr(err)) await sleepMs(20000);
-    }
-  };
-
   try {
+    if (status) { status.style.whiteSpace = "pre-line"; status.textContent = scanText + "\n補齊中…"; }
     for (let b = 0; b < batches.length; b++) {
       const batch = batches[b];
       const input = batch.map((c) => backfillInput(c, backfillNeeds(c)));
       let items = null, lastErr = null;
-      for (let attempt = 0; attempt < 2 && !items; attempt++) {
-        try {
-          items = await requestItems(input, false);
-          if (!items.length) items = null;
-        } catch (err) {
-          lastErr = err;
-          if (attempt === 0) await sleepMs(isRateLimitErr(err) ? 20000 : 4000);
-        }
-      }
+      try { items = await requestItems(input, true); if (!items.length) items = null; }
+      catch (err) { lastErr = err; }
       if (!items) {
-        /* 整批失敗：逐張補（這就是該卡的逐張重試，用必須填的提示） */
-        for (const card of batch) {
-          await retryCard(card);
-          doneCards++;
-          setStatus();
-        }
+        for (const card of batch) { applyGen(card, null, lastErr || new Error("AI 沒回傳內容")); doneCards++; }
       } else {
         const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
-        for (const card of batch) {
-          const gen = byTerm.get(String(card.term || "").trim().toLowerCase())
-            || (items.length === batch.length ? items[batch.indexOf(card)] : null);
-          applyGen(card, gen, gen ? null : lastErr);
-        }
-        /* 還沒補完的，逐張再試一次 */
-        for (const card of batch) {
-          if (results.get(Number(card.id)).remaining.length) await retryCard(card);
-          doneCards++;
-          setStatus();
-        }
+        batch.forEach((card, idx) => {
+          const gen = byTerm.get(String(card.term || "").trim().toLowerCase()) || (items.length === batch.length ? items[idx] : null);
+          applyGen(card, gen, gen ? null : new Error("AI 回傳對不上單字")); doneCards++;
+        });
       }
-      if (b < batches.length - 1) await sleepMs(4000);
+      setStatus();
+      if (b < batches.length - 1) await sleepMs(1000);
     }
     progress.done();
     const all = [...results.values()];
@@ -2259,6 +2230,8 @@ const CHANGELOG = [
     version: 2,
     date: "2026-12-20",
     time: "22:28",
+    summary: "動詞存原形，舊卡按補齊會檢查。",
+    must: "請按一次「補齊舊卡」。",
     items: [
       "動詞一律存原形：辨識和輸入生成都會把過去式等變化形改回原形（assigned→assign），ed/ing 形容詞保留。",
       "補齊舊卡會順便檢查舊卡：存成變化形的動詞會改回原形。",
@@ -2269,6 +2242,7 @@ const CHANGELOG = [
     version: 3,
     date: "2026-12-20",
     time: "22:45",
+    summary: "測驗可續做、分單字／片語；字庫可排序、合併重複卡。",
     items: [
       "測驗做到一半跳出去或刷新，不會不見：回測驗頁可以按「繼續上次」接著做，也可以按「重新開始」。",
       "測驗頁上方會顯示今天測了幾題、對幾題錯幾題，累積總數也看得到。",
@@ -2282,6 +2256,7 @@ const CHANGELOG = [
     version: 4,
     date: "2026-12-20",
     time: "22:49",
+    summary: "測驗新增今日／累積錯題清單，可重測。",
     items: [
       "測驗頁新增「錯題清單」：可以選「今日錯題」或「累積錯題」，會列出英文、詞性和中文，也會寫錯了幾次。",
       "看完錯題清單，可以按「重測今日錯題」或「重測累積錯題」，只測清單裡的字。",
@@ -2292,6 +2267,7 @@ const CHANGELOG = [
     version: 5,
     date: "2026-12-20",
     time: "22:54",
+    summary: "測驗頁分「測驗／錯題」兩頁。",
     items: [
       "測驗頁分開了：上方可以選「測驗」或「錯題」，一進去先看到測驗，錯題清單不會擋在題目上面。",
       "要看錯題，按上方的「錯題」；裡面可以選「今日錯題」或「累積錯題」，也可以按重測，只測錯題裡的字。",
@@ -2303,6 +2279,7 @@ const CHANGELOG = [
     version: 6,
     date: "2026-12-20",
     time: "22:59",
+    summary: "熟悉度翻卡直接換到答案頁。",
     items: [
       "複習的「熟悉度」翻卡改成像換一頁：點卡片翻面，直接看到答案那一頁，不用再往下滑過單字。",
       "答案頁上方有「← 回單字」按鈕，點卡片任意處或按空白鍵也可以翻回單字那一頁。",
@@ -2311,41 +2288,10 @@ const CHANGELOG = [
     note: "注意：更新後請滑掉重開一次。刷單字和易混淆模式沒有變。",
   },
   {
-    version: 7,
-    date: "2026-12-20",
-    time: "23:06",
-    items: [
-      "第一次進來的人會先看到「網站介紹」，一次看懂拍照訂正、複習、測驗、字庫、API Key、Spotify 和備份怎麼用，看完才會跳 API Key 教學。",
-      "介紹和更新提醒是分開的：更新提醒只講這次改了什麼，網站介紹講整個網站怎麼用。",
-      "網站介紹只會在第一次進來時跳一次，看完就不再跳。",
-    ],
-    note: "注意：已經在用的人不會跳第一次介紹。更新後請滑掉重開一次。",
-  },
-  {
-    version: 8,
-    date: "2026-12-20",
-    time: "23:09",
-    items: [
-      "首頁上方多出來的「網站介紹」按鈕拿掉了，上方版面回到以前的樣子。",
-      "第一次進來的人還是會先看到網站介紹，只跳一次，看完就不再跳；已經在用的人不會跳。",
-    ],
-    note: "注意：更新後請滑掉重開一次，才會看到按鈕消失。",
-  },
-  {
-    version: 9,
-    date: "2026-12-20",
-    time: "23:59",
-    items: [
-      "拍照抓字換成新模型 Gemini 4 Hydrogen，抓標記的單字應該更準；不用改任何設定，照常拍照辨識就好。",
-      "免費額度跟以前一樣，每天 20 次；額度用完或失敗時，會自動改用 3.5 Flash Lite 繼續抓，不用你處理。",
-      "卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite。",
-    ],
-    note: "注意：辨識還是可能多抓或漏抓，存入前請自己檢查一次。更新後請滑掉重開一次。",
-  },
-  {
     version: 11,
     date: "2026-12-21",
     time: "00:43",
+    summary: "複習一輪制，離開再進來接著刷。",
     items: [
       "複習改成一輪一輪刷：「刷單字」「熟悉度」「易混淆」會先把卡隨機排成一輪，畫面會顯示「這一輪幾／幾」。",
       "沒刷完就離開，下次進來會回到上次看到的那張接著刷，不會重新隨機，所以每張都會刷到。",
@@ -2358,6 +2304,7 @@ const CHANGELOG = [
     version: 12,
     date: "2026-12-21",
     time: "01:15",
+    summary: "首頁有「使用介紹」按鈕。",
     items: [
       "首頁「補齊舊卡」旁邊新增「使用介紹」按鈕，所有人都能隨時點開看網站怎麼用。",
       "第一次進來的人還是會先自動看到使用介紹，看完才會跳 API Key 教學。",
@@ -2365,25 +2312,14 @@ const CHANGELOG = [
     note: "注意：更新後請滑掉重開一次，才會看到新按鈕。",
   },
   {
-    version: 13,
-    date: "2026-12-21",
-    time: "03:33",
-    items: [
-      "拍照抓字改成三段備援：先用最準的 Gemini 4 Hydrogen，額度用完或失敗自動換次準的 Gemini 3.8 Flash，兩個都不行才換 3.5 Flash Lite。",
-      "Hydrogen 和 3.8 Flash 額度分開算，各每天 20 次，強模型一天最多可用 40 次；進度會顯示目前用哪個模型抓字。",
-      "抓完單字後，卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite。",
-    ],
-    note: "注意：辨識還是可能多抓或漏抓，存入前請自己檢查一次。更新後請滑掉重開一次。",
-  },
-  {
     version: 14,
     date: "2026-12-22",
     time: "16:17",
+    summary: "拍照可選抓字模型、看今日次數，失敗會寫原因。",
     items: [
       "拍照頁可以自己選抓字模型：自動（推薦）、Hydrogen 最準、3.8 Flash 次準、Lite 額度最多。選自動會依序備援，自己選一個就只用那個。",
       "拍照頁會顯示每個模型今天已用幾次、免費上限和還剩幾次（Hydrogen／3.8 各 20 次、Lite 500 次，抓字和生成都算；是手機自己算的估算）。",
       "辨識失敗不再只寫「額度不足或失敗」：會寫明哪個模型、為什麼失敗（額度用完、Key 錯誤、模型沒開通、網路等）和下一步怎麼做；Key 錯誤會立刻停，不再浪費其他模型額度。",
-      "卡片內容生成、補齊舊卡和輸入單字生成沒有變，還是用 3.5 Flash Lite，生成失敗也會寫明原因。",
     ],
     note: "注意：次數是估算，換 Key 或在別的地方用過同一把 Key，實際額度可能不同。更新後請滑掉重開一次。",
   },
@@ -2391,11 +2327,11 @@ const CHANGELOG = [
     version: 15,
     date: "2026-12-22",
     time: "16:34",
+    summary: "辨識／生成等太久自動停，可取消；成功才扣次數。",
     items: [
       "辨識和生成不會再一直卡住：等太久會自動停止並寫明原因，進度旁邊也可以按「取消」。",
       "卡片補生成變快：只補缺少的卡、最多補 60 秒，進度會顯示補到第幾張；補不出來的卡會寫明是哪個字、為什麼失敗，單字會保留。",
       "請求次數改成成功才扣：Google 伺服器忙、網路失敗、Key 錯誤、模型沒開通都不扣次數；今天額度真的用完會直接標示。",
-      "核對標記改在卡片生成完才跑，不會跟生成搶額度；其他功能沒有變。",
     ],
     note: "注意：次數仍是手機自己算的估算。更新後請滑掉重開一次。",
   },
@@ -2403,10 +2339,10 @@ const CHANGELOG = [
     version: 16,
     date: "2026-12-22",
     time: "16:58",
+    summary: "卡片可按星星，字庫／複習有「標記單字」。",
     items: [
       "單字卡右上角多了星星：在字庫或複習時按星星，就能把重點單字標記起來。",
       "字庫和複習都有「標記單字」入口，按下去只看按過星星的卡，再按一次星星就取消標記。",
-      "星星標記會跟著備份一起保存，匯出再匯入不會不見；其他功能沒有變。",
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
@@ -2414,11 +2350,11 @@ const CHANGELOG = [
     version: 17,
     date: "2026-12-22",
     time: "19:14",
+    summary: "錯題可測常錯10／20題；一般測驗一輪不重複。",
     items: [
       "測驗頁「錯題」裡的「累積錯題」最上面新增「測常錯10題」和「測常錯20題」兩個按鈕。",
       "按下去會挑累積錯最多次的字來測，錯題不到 10 或 20 個就測全部；答完後對錯次數會照常更新。",
       "一般測驗改成一輪一輪測：先把字隨機排好，答過的字這一輪不會重複出現，全部測完才會排新一輪，不會一直測到同樣的字。",
-      "重測錯題和測常錯不受一輪限制，想重測幾次都可以。原本的重測今日錯題、重測累積錯題都還在，其他功能沒有變。",
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
@@ -2426,9 +2362,11 @@ const CHANGELOG = [
     version: 18,
     date: "2026-12-22",
     time: "19:20",
+    summary: "補齊結果分完全／部分／失敗，列出缺什麼和原因。",
+    must: "請按一次「補齊舊卡」。",
     items: [
       "首頁「補齊舊卡」結果會顯示在按鈕下方整行，按鈕不會再被擠成直排；結果分完全補完、部分補齊、失敗幾張。",
-      "沒補完的卡會逐一列出哪個單字、還缺什麼、為什麼，並自動逐張再試一次，要求 AI 每個缺的欄位都要填。",
+      "沒補完的卡會逐一列出哪個單字、還缺什麼、為什麼。",
       "動詞原形會依原文檢查，不用改的卡不會算失敗。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
@@ -2437,6 +2375,8 @@ const CHANGELOG = [
     version: 19,
     date: "2026-12-22",
     time: "19:31",
+    summary: "沒原文不拆，直接補例句。",
+    must: "請按一次「補齊舊卡」。",
     items: [
       "「補齊舊卡」修正：沒有原文的卡不再要求拆分，會直接補例句；已有內容不覆蓋。",
     ],
@@ -2446,6 +2386,8 @@ const CHANGELOG = [
     version: 20,
     date: "2026-12-22",
     time: "19:38",
+    summary: "動詞依原文還原，已有原形卡自動合併。",
+    must: "請按一次「補齊舊卡」。",
     items: [
       "「補齊舊卡」依原文判斷：動詞還原原形，已有原形卡會自動合併（紀錄、星星、原圖保留）；-ed／-ing 形容詞保留。",
     ],
@@ -2479,49 +2421,35 @@ function initUpdateReminder() {
   if (!unseen.length) return;
 
   body.textContent = "";
-  const intro = document.createElement("p");
-  intro.className = "apikey-guide-intro";
-  intro.textContent = "這次新增／改了：";
-  body.appendChild(intro);
-  const seenNotes = new Set();
-  let needsReopenNote = false;
-  unseen.forEach((entry) => {
+  const musts = [...new Set(unseen.map((e) => e.must).filter(Boolean))];
+  if (musts.length) {
     const h = document.createElement("p");
-    h.style.cssText = "font-weight:700;margin:12px 0 4px;";
-    h.textContent = entry.time ? `${entry.date} ${entry.time}` : entry.date;
-    body.appendChild(h);
-    const ul = document.createElement("ul");
-    ul.className = "apikey-guide-steps";
-    entry.items.forEach((item) => {
-      const li = document.createElement("li");
-      li.textContent = item;
-      ul.appendChild(li);
-    });
+    h.style.cssText = "font-weight:700;color:#c62828;margin:0 0 4px;";
+    h.textContent = "最重要，請先做："; body.appendChild(h);
+    const ul = document.createElement("ul"); ul.className = "apikey-guide-steps";
+    musts.forEach((m) => { const li = document.createElement("li"); li.style.cssText = "color:#c62828;font-weight:700;"; li.textContent = m; ul.appendChild(li); });
     body.appendChild(ul);
+  }
+  const intro = document.createElement("p"); intro.className = "apikey-guide-intro"; intro.textContent = "重點整理："; body.appendChild(intro);
+  const sumUl = document.createElement("ul"); sumUl.className = "apikey-guide-steps";
+  [...new Set(unseen.map((e) => e.summary).filter(Boolean))].forEach((t) => { const li = document.createElement("li"); li.textContent = t; sumUl.appendChild(li); });
+  body.appendChild(sumUl);
+  const details = document.createElement("details");
+  const summaryEl = document.createElement("summary"); summaryEl.textContent = "看詳細更新"; summaryEl.style.cssText = "cursor:pointer;margin:10px 0;"; details.appendChild(summaryEl);
+  const seenNotes = new Set();
+  unseen.forEach((entry) => {
+    const h = document.createElement("p"); h.style.cssText = "font-weight:700;margin:12px 0 4px;";
+    h.textContent = entry.time ? `${entry.date} ${entry.time}` : entry.date; details.appendChild(h);
+    const ul = document.createElement("ul"); ul.className = "apikey-guide-steps";
+    entry.items.forEach((item) => { const li = document.createElement("li"); li.textContent = item; ul.appendChild(li); });
+    details.appendChild(ul);
     if (entry.note) {
-      if (entry.note.includes("更新後請滑掉重開一次")) needsReopenNote = true;
-      const text = entry.note
-        .replace(/更新後請滑掉重開一次，才會/g, "重開後才會")
-        .replace(/更新後請滑掉重開一次[，。]?/g, "")
-        .replace(/^注意：[，。\s]+/, "注意：")
-        .trim();
-      if (text && !seenNotes.has(text)) {
-        seenNotes.add(text);
-        const note = document.createElement("p");
-        note.className = "apikey-guide-note";
-        note.style.marginBottom = "14px";
-        note.textContent = text;
-        body.appendChild(note);
-      }
+      const text = entry.note.replace(/更新後請滑掉重開一次[，。]?/g, "").replace(/^注意：[，。\s]+/, "注意：").trim();
+      if (text && text !== "注意：" && !seenNotes.has(text)) { seenNotes.add(text); const note = document.createElement("p"); note.className = "apikey-guide-note"; note.textContent = text; details.appendChild(note); }
     }
   });
-  if (needsReopenNote) {
-    const note = document.createElement("p");
-    note.className = "apikey-guide-note";
-    note.style.marginBottom = "14px";
-    note.textContent = "注意：更新後請滑掉重開一次。";
-    body.appendChild(note);
-  }
+  body.appendChild(details);
+  const reopen = document.createElement("p"); reopen.className = "apikey-guide-note"; reopen.textContent = "更新後請滑掉重開一次。"; body.appendChild(reopen);
 
   const dismiss = () => {
     localStorage.setItem("gsat_seen_update_version", String(latest));
