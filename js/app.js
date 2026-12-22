@@ -284,6 +284,7 @@ function switchTab(tabName) {
   });
 
   if (tabName === "library") loadLibrary();
+  if (tabName === "starred") loadStarred();
   if (tabName === "notes") loadNotes();
 }
 
@@ -1686,12 +1687,14 @@ function activityLineHtml(c) {
   return `<div style="font-size:0.84rem;color:var(--ink-muted);">刷 ${Number(c.swipe_count || 0)}・熟悉 ${Number(c.familiarity_count || 0)}・測驗 對${Number(c.quiz_correct || 0)}錯${Number(c.quiz_wrong || 0)}${last ? `・最後 ${escapeHtml(last)}` : ""}</div>`;
 }
 
-function renderLibrary(cards, dupById = new Map()) {
+function renderLibrary(cards, dupById = new Map(), listId = "libraryList") {
   state.libraryCardsMap.clear();
   cards.forEach((c) => state.libraryCardsMap.set(c.id, c));
-  const list = $("libraryList");
+  const list = $(listId);
   if (!cards.length) {
-    list.innerHTML = `<div class="card empty-state" style="grid-column:1/-1;"><p>找不到符合的單字</p><span>請切換篩選條件，或先拍照上傳筆記</span></div>`;
+    list.innerHTML = listId === "starredList"
+      ? `<div class="card empty-state" style="grid-column:1/-1;"><p>還沒有標記單字</p><span>在字庫或複習卡片右上角按星星，就會整理到這裡</span></div>`
+      : `<div class="card empty-state" style="grid-column:1/-1;"><p>找不到符合的單字</p><span>請切換篩選條件，或先拍照上傳筆記</span></div>`;
     return;
   }
   list.innerHTML = cards
@@ -1703,7 +1706,10 @@ function renderLibrary(cards, dupById = new Map()) {
             <h3 class="vocab-card-term">${escapeHtml(c.term)}</h3>
             <small style="color:var(--ink-muted);">${escapeHtml([c.pos, c.phonetic].filter(Boolean).join(" "))}</small>
           </div>
-          ${c.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${c.encounter_count} 次</span>` : `<span class="stamp stamp-neutral">${escapeHtml(c.source_tags || "未分類")}</span>`}
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${c.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${c.encounter_count} 次</span>` : `<span class="stamp stamp-neutral">${escapeHtml(c.source_tags || "未分類")}</span>`}
+            <button class="btn btn-sm btn-outline" type="button" aria-label="${c.starred ? "取消標記" : "標記重點"}" title="${c.starred ? "取消標記" : "標記重點"}" style="font-size:1.15rem;line-height:1;color:${c.starred ? "#e8a100" : "var(--ink-muted)"};" onclick="toggleStarCard(${c.id})">${c.starred ? "★" : "☆"}</button>
+          </div>
         </div>
         <div class="vocab-card-badges">
           ${dupById.has(Number(c.id)) ? `<span class="stamp stamp-duplicate">重複 ×${dupById.get(Number(c.id)).cards.length}</span>` : ""}
@@ -1733,6 +1739,18 @@ function renderLibrary(cards, dupById = new Map()) {
     )
     .join("");
 }
+
+function loadStarred() {
+  const cards = VocabStore.getCards().filter((c) => c.starred);
+  renderLibrary(cards, new Map(), "starredList");
+}
+
+window.toggleStarCard = (id) => {
+  const r = VocabStore.toggleStar(id);
+  showToast(r.starred ? "已加入標記單字" : "已取消標記");
+  loadLibrary();
+  loadStarred();
+};
 
 window.speakCardFromLibrary = (id) => {
   const c = state.libraryCardsMap.get(id);
@@ -2190,6 +2208,17 @@ const CHANGELOG = [
       "核對標記改在卡片生成完才跑，不會跟生成搶額度；其他功能沒有變。",
     ],
     note: "注意：次數仍是手機自己算的估算。更新後請滑掉重開一次。",
+  },
+  {
+    version: 16,
+    date: "2026-12-22",
+    time: "16:58",
+    items: [
+      "單字卡右上角多了星星：在字庫或複習時按星星，就能把重點單字標記起來。",
+      "新增「標記單字」整理區，只放按過星星的卡，可以在那裡看卡片內容，再按一次星星就取消標記。",
+      "星星標記會跟著備份一起保存，匯出再匯入不會不見；其他功能沒有變。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
   },
 ];
 

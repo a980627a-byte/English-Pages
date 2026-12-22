@@ -165,6 +165,7 @@ window.VocabStore = (() => {
     }
     keep.swipe_count = sum("swipe_count"); keep.familiarity_count = sum("familiarity_count");
     keep.quiz_correct = sum("quiz_correct"); keep.quiz_wrong = sum("quiz_wrong");
+    keep.starred = group.some((c) => c.starred);
     keep.encounter_count = Math.max(1, sum("encounter_count"));
     keep.source_tags = Array.from(new Set(group.flatMap((c) => String(c.source_tags || "").split(",").map((t) => t.trim()).filter(Boolean)))).join(", ");
     const noteMap = new Map();
@@ -378,6 +379,13 @@ window.VocabStore = (() => {
       cards = cards.filter((c) => c.last_rating === target);
     }
     return { cards, stats: getStats() };
+  }
+
+  function toggleStar(id) {
+    const cards = getCards();
+    const card = cards.find((c) => Number(c.id) === Number(id));
+    if (card) { card.starred = !card.starred; card.updated_at = new Date().toISOString(); setCards(cards); }
+    return { card, starred: Boolean(card && card.starred) };
   }
 
   function deleteCard(id) {
@@ -686,5 +694,5 @@ window.VocabStore = (() => {
     return { updated: fields.length > 0, fields };
   }
 
-  return { init, getCards, applyBackfill, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, rateCard, recordSwipe, recordQuiz, getActivityToday, getQuizStats, getQuizWrongCards, isPhraseCard, duplicateKey, duplicateGroups, mergeDuplicateCards, exportBackup, importBackup };
+  return { init, getCards, applyBackfill, parseConfusable, confusableOthers, getNotes, saveNote, deleteNote, getStats, saveBatch, queryCards, deleteCard, toggleStar, rateCard, recordSwipe, recordQuiz, getActivityToday, getQuizStats, getQuizWrongCards, isPhraseCard, duplicateKey, duplicateGroups, mergeDuplicateCards, exportBackup, importBackup };
 })();

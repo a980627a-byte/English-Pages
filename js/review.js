@@ -253,6 +253,18 @@ async function loadReviewCards() {
   renderReviewStage();
 }
 
+function starButtonHtml(card) {
+  return `<button class="btn btn-sm btn-outline" type="button" aria-label="${card.starred ? "取消標記" : "標記重點"}" title="${card.starred ? "取消標記" : "標記重點"}" style="font-size:1.15rem;line-height:1;color:${card.starred ? "#e8a100" : "var(--ink-muted)"};" onclick="toggleStarCurrent(event)">${card.starred ? "★" : "☆"}</button>`;
+}
+window.toggleStarCurrent = (event) => {
+  if (event) event.stopPropagation();
+  const card = state.cards[state.currentIndex];
+  if (!card) return;
+  const r = VocabStore.toggleStar(card.id);
+  card.starred = r.starred;
+  renderReviewStage();
+};
+
 function renderReviewStage() {
   syncActiveDeck();
   if (state.mode === "swipe") { renderSwipeStage(); return; }
@@ -289,6 +301,7 @@ function renderReviewStage() {
           ${card.encounter_count >= 2 ? `<span class="stamp stamp-spell">錯 ${card.encounter_count} 次</span>` : ""}
         </div>
         <div style="display:flex;gap:6px;">
+          ${starButtonHtml(card)}
           <button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button>
           ${hasNotes ? `<button class="btn btn-sm btn-outline" type="button" onclick="openCurrentNoteModal()">看訂正原圖</button>` : ""}
         </div>
@@ -530,7 +543,7 @@ function renderSwipeStage() {
     <div class="card review-card swipe-card" id="swipeCard">
       <div class="review-meta-row">
         <span class="stamp stamp-basic">${roundProgressText(state.currentIndex, state.cards.length)}</span>
-        <button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button>
+        <div style="display:flex;gap:6px;">${starButtonHtml(card)}<button class="btn btn-sm btn-outline" type="button" onclick="speakCardTerm()">發音</button></div>
       </div>
       ${!state.isRevealed ? `
         <div class="swipe-face">
