@@ -1494,9 +1494,10 @@ function backfillNeeds(card) {
   if (!String(card.phonetic || "").trim()) needs.push("phonetic");
   if (!String(card.meaning_zh || "").trim()) needs.push("meaning_zh");
   const ex = exampleOf(card);
-  const combined = String(card.context_sentence || "").trim()
-    || (/原文|補充例句|例句：/.test(ex) && !String(card.original_sentence || "").trim() ? ex : "");
-  if (combined && !String(card.original_sentence || "").trim()) needs.push("split_sentence");
+  const combined = String(card.context_sentence || "").trim() || ex;
+  /* 只有舊欄位明寫「原文：」才需要拆分；沒有原文時不拆，
+     已有例句就保留，完全沒有例句才直接生成例句。 */
+  if (!String(card.original_sentence || "").trim() && /原文\s*[:：]/.test(combined)) needs.push("split_sentence");
   else if (!ex) needs.push("example_sentence");
   else if (!hasCjk(ex)) needs.push("example_translation");
   if (!String(card.collocations || "").trim()) needs.push("collocations");
@@ -1539,10 +1540,14 @@ function mergeBackfill(card, gen) {
   if (needs.includes("example_sentence") && String(gen.example_sentence || "").trim()) {
     patch.example_sentence = String(gen.example_sentence).trim();
   }
-  if (needs.includes("split_sentence") && (String(gen.original_sentence || "").trim() || String(gen.example_sentence || "").trim())) {
+  if (needs.includes("split_sentence") && String(gen.original_sentence || "").trim()) {
     patch._split_sentence = true;
-    if (String(gen.original_sentence || "").trim()) patch.original_sentence = String(gen.original_sentence).trim();
-    if (String(gen.example_sentence || "").trim()) patch.example_sentence = String(gen.example_sentence).trim();
+    patch.original_sentence = String(gen.original_sentence).trim();
+    /* 已分開的例句不覆蓋；例句欄位本身混著原文時才換成拆出的例句 */
+    const existingExample = String(card.example_sentence || "").trim();
+    if ((!existingExample || /原文\s*[:：]/.test(existingExample)) && String(gen.example_sentence || "").trim()) {
+      patch.example_sentence = String(gen.example_sentence).trim();
+    }
     patch.context_sentence = "";
   }
   if (needs.includes("example_translation") && String(gen.example_translation || "").trim()) {
@@ -1599,7 +1604,7 @@ function backfillRemainingReason(needs, gen, err) {
       reasons.push(list.some((e) => String(e?.example || e?.example_sentence || "").trim())
         ? "易混淆例句格式無法寫入" : "AI 沒生成易混淆例句");
     } else if (f === "split_sentence") {
-      reasons.push("AI 沒分出例句");
+      reasons.push("AI 沒分出原文");
     } else if (f === "term_base") {
       reasons.push("AI 沒回傳正確原形");
     } else if (!String(gen[f] || "").trim()) {
@@ -1618,7 +1623,8 @@ function backfillInput(card, needs) {
     meaning_zh: card.meaning_zh || "",
     needs,
     example_sentence: exampleOf(card),
-    combined_sentence: String(card.context_sentence || exampleOf(card) || ""),
+    combined_sentence: needs.includes("split_sentence")
+      ? String(card.context_sentence || exampleOf(card) || "") : "",
     confusable_missing_example: VocabStore.parseConfusable(card.confusable_words).filter((e) => !e.example).map((e) => e.term),
   };
 }
@@ -2344,6 +2350,15 @@ const CHANGELOG = [
       "首頁「補齊舊卡」結果會顯示在按鈕下方整行，按鈕不會再被擠成直排；結果分完全補完、部分補齊、失敗幾張。",
       "沒補完的卡會逐一列出哪個單字、還缺什麼、為什麼，並自動逐張再試一次，要求 AI 每個缺的欄位都要填。",
       "動詞原形檢查過、不用改的卡會記住，之後不會再重送或算失敗。",
+    ],
+    note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 19,
+    date: "2026-12-22",
+    time: "19:32",
+    items: [
+      "「補齊舊卡」修正：沒有原文的卡不再要求拆分，會直接補例句；已有內容不覆蓋。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
