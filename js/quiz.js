@@ -25,6 +25,19 @@ async function waitSpotifyCheck() {
   ]);
 }
 if ("speechSynthesis" in window) window.speechSynthesis.getVoices();
+// 估計朗讀長度，在結束前約 0.5 秒先送續播，讓 iOS 音樂淡入被最後幾個字蓋住
+function scheduleResumeEarly(token, list) {
+  if (!window.SpotifyResume) return;
+  const estMs = list.reduce((sum, u) => {
+    const text = String(u.text || "");
+    const zh = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    const other = Math.max(0, text.length - zh);
+    return sum + (zh * 240 + other * 75) / (u.rate || 1);
+  }, 0);
+  setTimeout(() => {
+    if (token === speakToken && window.SpotifyResume) SpotifyResume.resumeEarly();
+  }, Math.max(0, Math.max(600, estMs) - 500));
+}
 async function speakEnglish(text) {
   if (!text || !("speechSynthesis" in window)) return;
   const token = ++speakToken;
@@ -46,6 +59,7 @@ async function speakEnglish(text) {
   utter.onend = restore;
   utter.onerror = restore;
   window.speechSynthesis.speak(utter);
+  scheduleResumeEarly(token, [utter]);
   const startedAt = Date.now();
   const watchdog = setInterval(() => {
     if (token !== speakToken || restored) { clearInterval(watchdog); return; }
