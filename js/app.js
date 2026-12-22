@@ -1488,6 +1488,48 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
 const hasCjk = (t) => /[一-鿿]/.test(String(t || ""));
 const exampleOf = (c) => String(c.example_sentence || c.context_sentence || "").trim();
 
+/* 原文／例句拆分由程式本機解析固定標籤，不送 AI：
+   「原文：…（翻譯）補充例句：…（翻譯）」「原文：…\n例句：…」
+   「例句：…；原文：…」等寫法都能拆；只有原文、沒有例句標籤時，
+   原文拆出、例句留空（之後直接生成例句，不再要求拆分）。 */
+function splitCombinedSentence(text) {
+  const s = String(text || "").trim();
+  if (!s) return null;
+  const origRe = /(?:考卷原文|原文例句|原文句|原文)\s*[:：]/;
+  const exRe = /(?:補充例句|補充例|例句)\s*[:：]/;
+  const clean = (t) => String(t || "").trim().replace(/^[；;\s]+|[；;\s]+$/g, "").trim();
+  const om = origRe.exec(s);
+  if (!om) return null;
+  const afterOrig = s.slice(om.index + om[0].length);
+  const emAfter = exRe.exec(afterOrig);
+  if (emAfter) {
+    const original = clean(afterOrig.slice(0, emAfter.index));
+    const example = clean(afterOrig.slice(emAfter.index + emAfter[0].length));
+    return original ? { original, example } : null;
+  }
+  const beforeOrig = s.slice(0, om.index);
+  const emBefore = exRe.exec(beforeOrig);
+  const original = clean(afterOrig);
+  if (!original) return null;
+  const example = emBefore ? clean(beforeOrig.slice(emBefore.index + emBefore[0].length)) : "";
+  return { original, example };
+}
+
+/* 本機拆分 patch：已有原文不動；已分開的例句不覆蓋；
+   例句欄位本身混著原文時才換成拆出的例句（沒拆出例句就清空，之後生成）。 */
+function localSplitPatch(card) {
+  if (String(card.original_sentence || "").trim()) return null;
+  const combined = String(card.context_sentence || "").trim() || exampleOf(card);
+  const split = splitCombinedSentence(combined);
+  if (!split) return null;
+  const patch = { _split_sentence: true, original_sentence: split.original, context_sentence: "" };
+  const existingExample = String(card.example_sentence || "").trim();
+  if (!existingExample || /原文\s*[:：]/.test(existingExample)) {
+    patch.example_sentence = split.example;
+  }
+  return patch;
+}
+
 function backfillNeeds(card) {
   const needs = [];
   if (!String(card.pos || "").trim()) needs.push("pos");
@@ -1600,15 +1642,10 @@ function mergeBackfill(card, gen) {
   if (needs.includes("example_sentence") && String(gen.example_sentence || "").trim()) {
     patch.example_sentence = String(gen.example_sentence).trim();
   }
-  if (needs.includes("split_sentence") && String(gen.original_sentence || "").trim()) {
-    patch._split_sentence = true;
-    patch.original_sentence = String(gen.original_sentence).trim();
-    /* 已分開的例句不覆蓋；例句欄位本身混著原文時才換成拆出的例句 */
-    const existingExample = String(card.example_sentence || "").trim();
-    if ((!existingExample || /原文\s*[:：]/.test(existingExample)) && String(gen.example_sentence || "").trim()) {
-      patch.example_sentence = String(gen.example_sentence).trim();
-    }
-    patch.context_sentence = "";
+  if (needs.includes("split_sentence")) {
+    /* 拆分只用程式本機解析，不用 AI 回傳的原文／例句 */
+    const local = localSplitPatch(card);
+    if (local) Object.assign(patch, local);
   }
   if (needs.includes("example_translation") && String(gen.example_translation || "").trim()) {
     const tr = String(gen.example_translation).trim().replace(/^[（(]|[）)]$/g, "");
@@ -1656,17 +1693,17 @@ const backfillFieldLabel = (f) => BACKFILL_FIELD_LABELS[f] || f;
 
 function backfillRemainingReason(needs, gen, err) {
   if (err) return friendlyGeminiError(err);
-  if (!gen) return "AI 回傳對不上單字";
+  if (!gen && !needs.includes("split_sentence")) return "AI 回傳對不上單字";
   const reasons = [];
   for (const f of needs) {
     if (f === "confusable_examples") {
-      reasons.push(normalizeConfusableExamples(gen.confusable_examples, []).length
+      reasons.push(normalizeConfusableExamples(gen?.confusable_examples, []).length
         ? "易混淆例句格式無法寫入" : "AI 沒生成易混淆例句");
     } else if (f === "split_sentence") {
-      reasons.push("AI 沒分出原文");
+      reasons.push("程式無法拆分原文／例句格式");
     } else if (f === "term_base") {
       reasons.push("AI 沒回傳正確原形");
-    } else if (!String(gen[f] || "").trim()) {
+    } else if (!String(gen?.[f] || "").trim()) {
       reasons.push(`AI 回傳的${backfillFieldLabel(f)}是空白`);
     } else {
       reasons.push(`${backfillFieldLabel(f)}內容無法寫入（可能格式不符）`);
@@ -1680,19 +1717,18 @@ function backfillInput(card, needs) {
     term: card.term,
     pos: card.pos || "",
     meaning_zh: card.meaning_zh || "",
-    needs,
+    /* split_sentence 由程式本機拆，不送 AI */
+    needs: needs.filter((f) => f !== "split_sentence"),
     original_sentence: String(card.original_sentence || ""),
     context_sentence: String(card.context_sentence || ""),
     example_sentence: exampleOf(card),
-    combined_sentence: needs.includes("split_sentence")
-      ? String(card.context_sentence || exampleOf(card) || "") : "",
     confusable_missing_example: VocabStore.parseConfusable(card.confusable_words).filter((e) => !e.example).map((e) => e.term),
   };
 }
 
 function backfillPrompt(input, mustFill) {
-  return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\nneeds 裡每個欄位都必須填內容，不可回空字串（split_sentence 的 original_sentence 沒有原文時可空，但 example_sentence 必須填；term_base 若已是原形、形容詞或名詞，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」；split_sentence 時把 combined_sentence 分開：original_sentence 放考卷原文句（格式「原句（翻譯）」，combined 裡沒有原文就空字串，不要自己編原文），example_sentence 放例句（格式「例句（翻譯）」，combined 裡沒有例句就自己補一句學測程度例句）；去掉「原文：」「補充例句：」「例句：」等前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形或是名詞也回空字串。term 欄位一律原樣回輸入的 term，不要改。
+  return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\nneeds 裡每個欄位都必須填內容，不可回空字串（term_base 若已是原形、形容詞或名詞，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」，不要加「例句：」前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形或是名詞也回空字串。term 欄位一律原樣回輸入的 term，不要改。
 請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
 }
@@ -1701,7 +1737,6 @@ let backfillRunning = false;
 async function runBackfill() {
   if (backfillRunning) return;
   const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
-  if (!apiKey) { showToast("請先在上方設定並儲存 Gemini API Key"); return; }
   const targets = VocabStore.getCards().filter((c) => backfillNeeds(c).length);
   const status = $("backfillStatus");
   if (!targets.length) { if (status) status.textContent = "全部卡片都完整，不用補。"; showToast("全部卡片都完整，不用補"); return; }
@@ -1714,19 +1749,43 @@ async function runBackfill() {
     if (n.some((f) => !["split_sentence", "term_base", "confusable_examples"].includes(f))) scan.missing++;
   }
   const scanText = `掃描結果：缺內容 ${scan.missing} 張、要拆原文／例句 ${scan.split} 張、動詞原形檢查 ${scan.verb} 張、缺易混淆例句 ${scan.confusable} 張`;
-  const batches = [];
-  for (let i = 0; i < targets.length; i += 10) batches.push(targets.slice(i, i + 10));
-  if (!confirm(`${scanText}。\n共 ${targets.length} 張，將用你的 Gemini API Key 分 ${batches.length} 批補齊（約 ${batches.length} 次請求）。補不到的直接跳過並列出原因，不逐張重試。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
+  /* 原文／例句先由程式本機拆（0 次請求）；模擬拆完後還剩幾張要送 AI，
+     用來算請求數、判斷要不要 API Key。拆完沒例句的卡會改成直接生成例句。 */
+  const afterLocalSplit = (c) => {
+    const patch = backfillNeeds(c).includes("split_sentence") ? localSplitPatch(c) : null;
+    return patch ? { ...c, ...patch } : c;
+  };
+  const aiTargets = targets.filter((c) => backfillNeeds(afterLocalSplit(c))
+    .some((f) => f !== "split_sentence"));
+  if (aiTargets.length && !apiKey) { showToast("請先在上方設定並儲存 Gemini API Key"); return; }
+  const batchCount = Math.ceil(aiTargets.length / 10);
+  if (!confirm(`${scanText}。\n共 ${targets.length} 張，原文／例句由程式直接拆；其餘用你的 Gemini API Key 分 ${batchCount} 批補齊（約 ${batchCount} 次請求）。補不到的直接跳過並列出原因，不逐張重試。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
   backfillRunning = true;
   const btn = $("backfillBtn");
   if (btn) btn.disabled = true;
   beginAiOperation();
-  const progress = startAiProgress("backfillProgress", Math.max(15, batches.length * 12), [[0, "補齊舊卡中"]]);
+  const progress = startAiProgress("backfillProgress", Math.max(15, batchCount * 12), [[0, "補齊舊卡中"]]);
   /* 每張卡的結果：filledFields 有補到的欄位、remaining 還缺的、reason 原因 */
   const results = new Map(targets.map((c) => [Number(c.id), {
-    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "", 
+    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "",
   }]));
-  let doneCards = 0;
+  /* 先本機拆原文／例句，不送 AI；拆完的卡不再進 AI 批次 */
+  for (const c of targets) {
+    if (!backfillNeeds(c).includes("split_sentence")) continue;
+    const patch = localSplitPatch(c);
+    const r = results.get(Number(c.id));
+    if (!patch) { r.reason = backfillRemainingReason(["split_sentence"], null, null); continue; }
+    const applied = VocabStore.applyBackfill(c.id, patch);
+    if (applied.updated) r.filledFields.push("split_sentence");
+    r.card = VocabStore.getCards().find((x) => Number(x.id) === Number(c.id)) || c;
+    r.remaining = backfillNeeds(r.card);
+  }
+  const batches = [];
+  const aiCards = targets
+    .map((c) => VocabStore.getCards().find((x) => Number(x.id) === Number(c.id)) || c)
+    .filter((c) => backfillNeeds(c).some((f) => f !== "split_sentence"));
+  for (let i = 0; i < aiCards.length; i += 10) batches.push(aiCards.slice(i, i + 10));
+  let doneCards = targets.length - aiCards.length;
   const setStatus = () => { if (status) status.textContent = `補齊中 ${doneCards}/${targets.length} 張…`; };
   setStatus();
 
