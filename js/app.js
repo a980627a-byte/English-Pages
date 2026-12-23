@@ -1137,7 +1137,7 @@ async function checkKeyAndModels() {
   }
 }
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
-  const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
+  const schema = opts.schemaObject || GEMINI_SCHEMAS[opts.schema || "extract"];
   const compat = getModelCompat(modelName);
   const cfg = { useSchema: !!schema && !compat.noSchema, useThinking: !!opts.thinkingLevel && !compat.noThinking };
   let lastErr = null;
@@ -1393,6 +1393,27 @@ function normTermKey(t) {
 const SUPPLEMENT_REQUIRED = ["pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"];
 const supplementMissingFields = (card) => !card ? [...SUPPLEMENT_REQUIRED]
   : SUPPLEMENT_REQUIRED.filter((k) => !card._edited?.[k] && !String(card[k] || "").trim());
+/* 補生成最小輸入：只送單字、原句錨點、已有詞性/中文與缺欄位，不送整張卡 */
+function supplementMinimalInput(t, card, missing) {
+  const input = { term: t.term, missing_fields: missing };
+  const original = card?.original_sentence || t.context_original || "";
+  if (original) input.context_original = original;
+  const hint = t.meaning_hint || "";
+  if (hint && hint !== card?.meaning_zh) input.meaning_hint = hint;
+  if (card?.pos && !missing.includes("pos")) input.pos = card.pos;
+  if (card?.meaning_zh && !missing.includes("meaning_zh")) input.meaning_zh = card.meaning_zh;
+  return input;
+}
+/* 補生成最小 schema：只宣告這批真的缺的欄位（+term 對卡），不綁整套字卡 */
+function supplementMinimalSchema(inputs) {
+  const fields = [...new Set(inputs.flatMap((x) => x.missing_fields || []))]
+    .filter((k) => SUPPLEMENT_REQUIRED.includes(k));
+  const props = { term: geminiStringSchema };
+  for (const k of fields) props[k] = geminiStringSchema;
+  return geminiObjectSchema({
+    items: { type: "ARRAY", items: geminiObjectSchema(props, ["term", ...fields]) },
+  }, ["items"]);
+}
 function ensureSupplementCtx() {
   const incomplete = state.extractedItems.filter((x) => String(x.term || "").trim()
     && (x._pending || supplementMissingFields(x).length));
@@ -1445,7 +1466,7 @@ function ensureSupplementCtx() {
     };
     const supplementInput = (list) => list.map((t) => {
       const card = state.extractedItems.find((x) => x._uid === t._uid);
-      return { ...t, missing_fields: supplementMissingFields(card) };
+      return supplementMinimalInput(t, card, supplementMissingFields(card));
     });
     state.supplementCtx = { terms, cardRules, fillOne, missingTerms, supplementInput, markMissing,
       summaryBaseClean: prev?.summaryBaseClean || state.extractSummaryBase || "請確認大考分級後存入單字庫：" };
@@ -1454,8 +1475,9 @@ function ensureSupplementCtx() {
   return true;
 }
 
-/* 使用者按「補生成」才補一輪：缺的卡一次全部送、非串流生成，只補缺欄位；
-   503 等 10 秒重試 1 次。補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
+/* 使用者按「補生成」才補一輪：缺的卡一次全部送（不拆批）、非串流生成，
+   只送缺欄位＋最小 schema，成功補完的卡立刻鎖定（存草稿、不再重送）；
+   503 不自動重試，交回使用者等一下再按。仍缺就再次顯示紅字＋按鈕。可取消。 */
 async function runSupplementGeneration() {
   if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
   if (!state.supplementCtx) ensureSupplementCtx();
@@ -1474,9 +1496,9 @@ async function runSupplementGeneration() {
   const inputs = ctx.supplementInput(missing);
   try {
     const data = await callGeminiJson(apiKey,
-      [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(inputs) }],
+      [{ text: ctx.cardRules + "\n這次是補生成：每張只回傳 term 與該張 missing_fields 列出的欄位，其他欄位不要回傳、不要留空充數。\n輸入清單：" + JSON.stringify(inputs) }],
       "gemini-3.5-flash-lite",
-      { schema: "card", busyRetryWaitMs: 10000, busyRetryAnyDuration: true, maxBusyRetries: 1,
+      { schemaObject: supplementMinimalSchema(inputs), maxBusyRetries: 0,
         onStatus: (t) => progress.note(t) });
     const items = Array.isArray(data?.items) ? data.items : [];
     let skipped = 0;
@@ -1843,7 +1865,7 @@ ${jsonTail}`;
         merged.original_sentence = terms[cur._uid]?.context_original || gen.original_sentence || "";
       }
       /* Lite 中文留空時，手寫中文提示直接放進中文釋義 */
-      if (!String(gen.meaning_zh || "").trim()) {
+      if (!String(merged.meaning_zh || "").trim()) {
         merged.meaning_zh = terms[cur._uid]?.meaning_hint || cur.meaning_zh || "";
       }
       applyCeecLevel(merged);
@@ -1880,7 +1902,7 @@ ${jsonTail}`;
     const supplementInput = (list) => list.map((t) => {
       const ti = terms.indexOf(t);
       const card = state.extractedItems.find((x) => x._uid === ti);
-      return { ...t, missing_fields: cardMissingFields(card) };
+      return supplementMinimalInput(t, card, cardMissingFields(card));
     });
     /* 每批 5 張、逐批生成，串流逐張填入畫面；缺卡或缺必要欄位算未完成 */
     let streamErr = null;
