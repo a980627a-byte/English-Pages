@@ -1419,8 +1419,8 @@ function ensureSupplementCtx() {
     && (x._pending || supplementMissingFields(x).length));
   if (!incomplete.length) { showSupplementBar(false); return false; }
   const prev = state.supplementCtx;
-  const prevCovers = prev && incomplete.every((x) => prev.terms?.[x._uid]
-    && normTermKey(prev.terms[x._uid].term) === normTermKey(x.term));
+  const prevCovers = prev && Array.isArray(prev.terms) && incomplete.every((x) =>
+    prev.terms.some((t) => t._uid === x._uid && normTermKey(t.term) === normTermKey(x.term)));
   if (!prevCovers) {
     const terms = incomplete.map((x) => ({
       term: x.term, variants: [x.term],
@@ -1480,7 +1480,9 @@ function ensureSupplementCtx() {
    （state.extractedItems 裡缺欄位的），不碰字庫裡的卡。 */
 async function runSupplementGeneration() {
   if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
-  if (!state.supplementCtx) ensureSupplementCtx();
+  /* 辨識流程建的 ctx terms 沒有 _uid（靠 index 對卡），直接拿來找卡會全找不到、
+     一張都沒送就跳「還有 N 張沒生成到」。按補生成前先確保 ctx 有 _uid 對應。 */
+  ensureSupplementCtx();
   const ctx = state.supplementCtx;
   const btn = $("supplementBtn");
   if (!ctx || btn?.disabled) return;
@@ -1494,7 +1496,9 @@ async function runSupplementGeneration() {
   progress.phase(`補生成 ${missing.length} 張卡片中`, 15);
   let reason = "";
   /* 待補卡（還沒進字庫）就是這次範圍；先本機拆原文／例句，不送 AI */
-  const cards = missing.map((t) => state.extractedItems.find((x) => x._uid === t._uid)).filter(Boolean);
+  const cards = missing.map((t) => state.extractedItems.find((x) => x._uid === t._uid)
+    || state.extractedItems.find((x) => normTermKey(x.term) === normTermKey(t.term)
+      && (x._pending || supplementMissingFields(x).length))).filter(Boolean);
   for (const card of cards) {
     if (backfillNeeds(card).includes("split_sentence")) {
       const patch = localSplitPatch(card);
