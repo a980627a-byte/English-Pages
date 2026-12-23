@@ -1369,10 +1369,78 @@ function showSupplementBar(show) {
   if (btn && show) { btn.disabled = aiBusy; btn.textContent = "補生成"; }
 }
 
+
+/* 補生成按鈕保險：手動加入或存檔擋住未完成卡後，只要畫面還有缺欄位的卡，
+   就重建/保留補生成 context 並顯示按鈕，不能只剩提示文字沒按鈕可按。 */
+const SUPPLEMENT_REQUIRED = ["pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"];
+const supplementMissingFields = (card) => !card ? [...SUPPLEMENT_REQUIRED]
+  : SUPPLEMENT_REQUIRED.filter((k) => !card._edited?.[k] && !String(card[k] || "").trim());
+function ensureSupplementCtx() {
+  const incomplete = state.extractedItems.filter((x) => String(x.term || "").trim()
+    && (x._pending || supplementMissingFields(x).length));
+  if (!incomplete.length) { showSupplementBar(false); return false; }
+  const prev = state.supplementCtx;
+  const prevCovers = prev && incomplete.every((x) => prev.terms?.[x._uid]
+    && normTermKey(prev.terms[x._uid].term) === normTermKey(x.term));
+  if (!prevCovers) {
+    const terms = incomplete.map((x) => ({
+      term: x.term, variants: [x.term],
+      context_original: x.original_sentence || "",
+      meaning_hint: x.meaning_zh || "", _uid: x._uid,
+    }));
+    const cardRules = prev?.cardRules || state.lastCardRules || `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語補齊完整單字卡，順序與輸入相同，不可漏、不可加。動詞一律原形，adj. 的 ed/ing 形容詞保留。original_sentence 一律回空字串（原句由程式保留）。pos、meaning_zh、example_sentence、cloze_sentence、collocations 不可留空，例句與克漏字附中文翻譯。輸入若有 missing_fields，必須把那些欄位填好。ceec_level 輸出 Level 1~6 或常用片語，study_strategy 依分級填寫。請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+    const fillOne = (gen) => {
+      const genKey = normTermKey(gen.term);
+      const idx = state.extractedItems.findIndex((x) => (x._pending || supplementMissingFields(x).length)
+        && normTermKey(x.term) === genKey);
+      if (idx < 0) return false;
+      const cur = state.extractedItems[idx];
+      const merged = { ...cur, ...gen, term: cur._edited?.term ? cur.term
+        : normalizeTermCase(displayTerm(fixVerbBaseTerm(gen.term || cur.term, gen.pos || cur.pos)), cur.original_sentence, gen.meaning_zh || cur.meaning_zh),
+        _selected: cur._selected, _uid: cur._uid, _edited: cur._edited, _pending: false };
+      for (const key of Object.keys(cur)) {
+        if (key.startsWith("_") || key === "term" || key === "meaning_zh") continue;
+        if (String(cur[key] ?? "").trim()) merged[key] = cur[key];
+      }
+      if (!String(merged.meaning_zh || "").trim()) merged.meaning_zh = cur.meaning_zh || "";
+      for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
+      applyCeecLevel(merged);
+      if (!supplementMissingFields(merged).length) delete merged._genError;
+      state.extractedItems[idx] = merged;
+      updateExtractCardDom(idx);
+      return true;
+    };
+    const missingTerms = () => terms.filter((t) => {
+      const card = state.extractedItems.find((x) => x._uid === t._uid);
+      return !!card && (card._pending || supplementMissingFields(card).length > 0);
+    });
+    const FIELD_LABELS = { pos: "詞性", meaning_zh: "中文釋義", example_sentence: "例句", cloze_sentence: "克漏字", collocations: "搭配詞" };
+    const markMissing = (reason) => {
+      state.extractedItems.forEach((cur, idx) => {
+        const mf = supplementMissingFields(cur);
+        if (cur._pending || mf.length) {
+          cur._pending = false;
+          cur._genError = `還缺${mf.map((k) => FIELD_LABELS[k] || k).join("、") || "內容"}：${reason}。單字與原句已保留，請按補生成。`;
+          updateExtractCardDom(idx);
+        }
+      });
+    };
+    const supplementInput = (list) => list.map((t) => {
+      const card = state.extractedItems.find((x) => x._uid === t._uid);
+      return { ...t, missing_fields: supplementMissingFields(card) };
+    });
+    state.supplementCtx = { terms, cardRules, fillOne, missingTerms, supplementInput, markMissing,
+      summaryBaseClean: prev?.summaryBaseClean || state.extractSummaryBase || "請確認大考分級後存入單字庫：" };
+  }
+  showSupplementBar(true);
+  return true;
+}
+
 /* 使用者按「補生成」才補一輪：缺的卡每批 5 張、逐批生成，只補缺欄位；
    補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
 async function runSupplementGeneration() {
   if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
+  if (!state.supplementCtx) ensureSupplementCtx();
   const ctx = state.supplementCtx;
   const btn = $("supplementBtn");
   if (!ctx || btn?.disabled) return;
@@ -1814,6 +1882,7 @@ ${jsonTail}`;
     if (!streamReason && missingTerms().length) streamReason = "AI 漏回了這幾張";
     /* 生成完檢查缺漏：通知哪幾張、缺什麼，顯示「補生成」按鈕，
        不自動一直補、不讓使用者乾等；使用者按了才補。 */
+    state.lastCardRules = cardRules;
     state.supplementCtx = {
       terms, cardRules, fillOne, missingTerms, supplementInput, markMissing,
       summaryBaseClean: stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：",
@@ -1888,6 +1957,7 @@ async function saveBatchCards() {
   if (!selected.length) {
     showToast(blockedMsg || "請至少勾選一個含中英文的單字");
     if (blockedMsg) $("extractSummary").textContent = blockedMsg;
+    if (incomplete.length) ensureSupplementCtx();
     return;
   }
 
@@ -1923,7 +1993,7 @@ async function saveBatchCards() {
     $("extractSummary").textContent = incomplete.length
       ? `完整的已存入字庫。${blockedMsg}`
       : "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
-    if (incomplete.length) showToast(blockedMsg);
+    if (incomplete.length) { ensureSupplementCtx(); showToast(blockedMsg); }
   } catch (err) {
     showToast("儲存失敗：" + err.message);
   } finally {
@@ -1983,14 +2053,14 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     const maxUid = state.extractedItems.reduce((m, x) => Math.max(m, Number(x._uid ?? -1)), -1);
     items.forEach((it, i) => { it._uid = maxUid + 1 + i; });
     state.extractedItems = [...state.extractedItems, ...items]; /* 不洗掉未存的拍照結果 */
-    state.supplementCtx = null;
-    showSupplementBar(false);
+    /* 手動加入不能清掉補生成：原本未完成的卡還在，按鈕要留著可按 */
     if (!hadPhotoItems) { state.suspiciousUids = []; state.verifyDone = false; state.extractSummaryBase = ""; }
     $("extractSummary").textContent = hadPhotoItems
       ? `已加入 ${items.length} 張手動生成卡片，原本 ${state.extractedItems.length - items.length} 張拍照結果保留，請檢查後存入單字庫：`
       : (data.summary || "已生成，請確認大考分級後存入單字庫：");
     state.extractSummaryBase = $("extractSummary").textContent;
     renderExtractedItems();
+    ensureSupplementCtx();
     switchTab("capture");
     input.value = "";
     progress.done();
