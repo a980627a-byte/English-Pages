@@ -1383,6 +1383,13 @@ function showSupplementBar(show) {
 
 /* 補生成按鈕保險：手動加入或存檔擋住未完成卡後，只要畫面還有缺欄位的卡，
    就重建/保留補生成 context 並顯示按鈕，不能只剩提示文字沒按鈕可按。 */
+/* 補生成用全域正規化（辨識流程內的 normTermKey 是區域變數，這裡不能共用） */
+function normTermKey(t) {
+  return String(t || "").trim().toLowerCase()
+    .replace(/[.\u2026]+/g, " ")
+    .replace(/[^a-z0-9'\- ]+/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
 const SUPPLEMENT_REQUIRED = ["pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"];
 const supplementMissingFields = (card) => !card ? [...SUPPLEMENT_REQUIRED]
   : SUPPLEMENT_REQUIRED.filter((k) => !card._edited?.[k] && !String(card[k] || "").trim());
