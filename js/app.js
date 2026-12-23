@@ -2018,6 +2018,11 @@ async function saveBatchCards() {
       return clean;
     });
     const data = VocabStore.saveBatch(itemsWithNotes, tag);
+    if ((data.created_count + data.merged_count) < selected.length) {
+      showToast(`有 ${selected.length - data.created_count - data.merged_count} 張沒存進去，卡片還留在畫面，請再按一次存入`);
+      renderExtractedItems();
+      return;
+    }
     state.currentImageDataUrl = ""; state.currentImageDataUrls = [];
     updateStatsUI(data.stats);
     showToast(`已新增 ${data.created_count} 筆、合併重複 ${data.merged_count} 筆`);

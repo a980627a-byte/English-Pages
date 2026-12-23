@@ -281,7 +281,7 @@ window.VocabStore = (() => {
     for (const item of items) {
       const term = (item.term || "").trim();
       const meaningZh = (item.meaning_zh || "").trim();
-      if (!term || !meaningZh) continue;
+      if (!term) continue; /* 待補卡可先存：中文釋義還沒生成也要放進字庫，之後補齊舊卡補 */
       const norm = term.toLowerCase().replace(/\s+/g, " ");
       const existing = cards.find((c) => (c.normalized_term || "") === norm);
 
@@ -296,6 +296,11 @@ window.VocabStore = (() => {
         if (item.handwritten_note && !String(existing.handwritten_note || "").includes(item.handwritten_note)) {
           existing.handwritten_note = [existing.handwritten_note, item.handwritten_note].filter(Boolean).join("；");
         }
+        existing.pos = existing.pos || (item.pos || "").trim();
+        existing.phonetic = existing.phonetic || (item.phonetic || "").trim();
+        existing.meaning_zh = existing.meaning_zh || meaningZh;
+        existing.cloze_sentence = existing.cloze_sentence || (item.cloze_sentence || "").trim();
+        if (item.pending_backfill) existing.pending_backfill = true;
         existing.original_sentence = existing.original_sentence || (item.original_sentence || "").trim();
         existing.example_sentence = existing.example_sentence || (item.example_sentence || "").trim();
         existing.context_sentence = existing.context_sentence || (item.context_sentence || "").trim();
@@ -353,6 +358,7 @@ window.VocabStore = (() => {
           created_at: now,
           updated_at: now,
           notes: Array.isArray(item.notes) ? item.notes : [],
+          pending_backfill: Boolean(item.pending_backfill) || undefined,
         });
         createdCount += 1;
       }
