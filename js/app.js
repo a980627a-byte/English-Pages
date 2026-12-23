@@ -1475,9 +1475,9 @@ function ensureSupplementCtx() {
   return true;
 }
 
-/* 使用者按「補生成」才補一輪：缺的卡一次全部送（不拆批）、非串流生成，
-   只送缺欄位＋最小 schema，成功補完的卡立刻鎖定（存草稿、不再重送）；
-   503 不自動重試，交回使用者等一下再按。仍缺就再次顯示紅字＋按鈕。可取消。 */
+/* 補生成直接用補齊舊卡那套（backfillInput/backfillPrompt/backfill schema/
+   mergeBackfill，10 張一批），範圍只限還沒放進字庫的待補卡
+   （state.extractedItems 裡缺欄位的），不碰字庫裡的卡。 */
 async function runSupplementGeneration() {
   if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
   if (!state.supplementCtx) ensureSupplementCtx();
@@ -1493,19 +1493,51 @@ async function runSupplementGeneration() {
   const progress = startAiProgress("extractProgress", 15, [[0, "補生成中"]]);
   progress.phase(`補生成 ${missing.length} 張卡片中`, 15);
   let reason = "";
-  const inputs = ctx.supplementInput(missing);
-  try {
-    const data = await callGeminiJson(apiKey,
-      [{ text: ctx.cardRules + "\n這次是補生成：每張只回傳 term 與該張 missing_fields 列出的欄位，其他欄位不要回傳、不要留空充數。\n輸入清單：" + JSON.stringify(inputs) }],
-      "gemini-3.5-flash-lite",
-      { schemaObject: supplementMinimalSchema(inputs), maxBusyRetries: 0,
-        onStatus: (t) => progress.note(t) });
-    const items = Array.isArray(data?.items) ? data.items : [];
-    let skipped = 0;
-    for (const item of items) {
-      if (!item?.term || ctx.fillOne(item) === false) skipped++;
+  /* 待補卡（還沒進字庫）就是這次範圍；先本機拆原文／例句，不送 AI */
+  const cards = missing.map((t) => state.extractedItems.find((x) => x._uid === t._uid)).filter(Boolean);
+  for (const card of cards) {
+    if (backfillNeeds(card).includes("split_sentence")) {
+      const patch = localSplitPatch(card);
+      if (patch) Object.assign(card, patch);
     }
-    if (skipped) reason = `有 ${skipped} 張回傳格式壞掉或對不上單字`;
+  }
+  const aiCards = cards.filter((c) => backfillNeeds(c).some((f) => f !== "split_sentence"));
+  const batches = [];
+  for (let i = 0; i < aiCards.length; i += 10) batches.push(aiCards.slice(i, i + 10));
+  try {
+    for (let b = 0; b < batches.length; b++) {
+      const batch = batches[b];
+      const input = batch.map((c) => backfillInput(c, backfillNeeds(c)));
+      let items = null;
+      try {
+        const data = await callGeminiJson(apiKey, [{ text: backfillPrompt(input, true) }],
+          "gemini-3.5-flash-lite", { schema: "backfill", retryOnBadJson: false,
+            onStatus: (t) => progress.note(t) });
+        items = Array.isArray(data) ? data : (data.items || data.cards || data.results || []);
+        if (!Array.isArray(items) || !items.length) items = null;
+      } catch (e) { reason = friendlyGeminiError(e); }
+      if (items) {
+        const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
+        batch.forEach((card, idx) => {
+          const gen = byTerm.get(String(card.term || "").trim().toLowerCase())
+            || (items.length === batch.length ? items[idx] : null);
+          if (!gen) return;
+          const merged = mergeBackfill(card, gen);
+          for (const [k, v] of Object.entries(merged.patch)) {
+            if (k.startsWith("_")) continue;
+            if (card._edited?.[k]) continue;
+            if (k === "original_sentence" && String(card.original_sentence || "").trim()) continue;
+            card[k] = v;
+          }
+          card._pending = false;
+          applyCeecLevel(card);
+          if (!supplementMissingFields(card).length) delete card._genError;
+          const ci = state.extractedItems.findIndex((x) => x._uid === card._uid);
+          if (ci >= 0) updateExtractCardDom(ci);
+        });
+      }
+      if (b < batches.length - 1) await sleepMs(1000);
+    }
   } catch (e) {
     reason = friendlyGeminiError(e);
   }
