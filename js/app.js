@@ -98,21 +98,49 @@ function beginAiOperation() {
   return activeAiController.signal;
 }
 function endAiOperation() { setAiBusy(false); }
-/* 請求排隊：限制同時送出數量、拉開開始間隔，不自己擠撞每分鐘上限。
-   失敗不自動重試；Key 錯誤、每日額度用完、403/404、取消就不再送後面的。 */
+/* 等待可被取消打斷：按取消立刻停，不乾等 */
+function sleepWithAbort(ms, modelName) {
+  return new Promise((resolve, reject) => {
+    const signal = activeAiController?.signal;
+    if (signal?.aborted) { reject(aiCancelError(modelName)); return; }
+    let timer = null;
+    const onAbort = () => { clearTimeout(timer); reject(aiCancelError(modelName)); };
+    timer = setTimeout(() => {
+      try { signal?.removeEventListener("abort", onAbort); } catch (_) {}
+      resolve();
+    }, ms);
+    try { signal?.addEventListener("abort", onAbort, { once: true }); } catch (_) {}
+  });
+}
+/* 伺服器繁忙判斷：500/503 或訊息寫明 overloaded 等；額度/Key/權限錯誤不算 */
+function isBusyHttp(status, body) {
+  if ([400, 401, 403, 404, 429].includes(status)) return false;
+  const text = String(body?.error?.message || "") + " " + String(body?.error?.status || "");
+  if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(text)) return false;
+  return status === 500 || status === 503 || /503|overloaded|UNAVAILABLE|high demand|INTERNAL/i.test(text);
+}
+function isStopAllErr(e) {
+  return !!(e?.isCancelled || isFatalKeyErr(e) || isDailyQuotaErr(e) || e?.status === 403 || e?.status === 404);
+}
+/* 請求排隊：逐批送出、拉開間隔，不自己擠撞每分鐘上限。
+   每分鐘限流等 15 秒重試該批 1 次（opts.retryPerMinuteOnce）；
+   Lite 區塊另可指定 retryOnceIf；Key 錯誤、每日額度用完、403/404、取消就不再送後面的。 */
 async function runBatchesLimited(batches, worker, opts = {}) {
-  const concurrency = Math.max(1, opts.concurrency || 2);
-  const intervalMs = opts.intervalMs ?? 1500;
+  const concurrency = Math.max(1, opts.concurrency || 1);
+  const intervalMs = opts.intervalMs ?? opts.minIntervalMs ?? 1500;
   const results = new Array(batches.length);
-  let next = 0, lastStart = 0, stopErr = null;
+  let next = 0, lastStart = 0, lastEnd = 0, stopErr = null;
   let startGate = Promise.resolve();
   const acquireStart = () => {
     let release;
     const prev = startGate;
     startGate = new Promise((r) => { release = r; });
     return prev.then(async () => {
-      const wait = Math.max(0, lastStart + intervalMs - Date.now());
-      if (wait) await sleepMs(wait);
+      const earliest = concurrency === 1 && lastEnd
+        ? lastEnd + intervalMs
+        : lastStart + intervalMs;
+      const wait = Math.max(0, earliest - Date.now());
+      if (wait) await sleepWithAbort(wait, opts.modelName);
       lastStart = Date.now();
       release();
     });
@@ -121,13 +149,34 @@ async function runBatchesLimited(batches, worker, opts = {}) {
     while (next < batches.length) {
       const i = next++;
       if (stopErr) { results[i] = { status: "rejected", reason: stopErr }; continue; }
-      await acquireStart();
+      try { await acquireStart(); }
+      catch (e) { results[i] = { status: "rejected", reason: e }; stopErr = e; continue; }
       if (stopErr) { results[i] = { status: "rejected", reason: stopErr }; continue; }
-      try { results[i] = { status: "fulfilled", value: await worker(batches[i], i) }; }
-      catch (e) {
-        results[i] = { status: "rejected", reason: e };
-        if (e?.isCancelled || isFatalKeyErr(e) || isDailyQuotaErr(e) || e?.status === 403 || e?.status === 404) stopErr = e;
+      let retried = false;
+      for (;;) {
+        try { results[i] = { status: "fulfilled", value: await worker(batches[i], i) }; break; }
+        catch (e) {
+          const perMinute = opts.retryPerMinuteOnce && isPerMinuteQuotaErr(e);
+          const retryable = !retried && !isStopAllErr(e) && (perMinute || (opts.retryOnceIf && opts.retryOnceIf(e)));
+          if (retryable) {
+            retried = true;
+            try {
+              opts.onStatus?.(perMinute ? "每分鐘請求太頻繁，等 15 秒後重試…" : "這一塊失敗，等一下重試 1 次…");
+              await sleepWithAbort(perMinute ? 15000 : 1500, opts.modelName);
+              opts.onStatus?.("");
+              continue;
+            } catch (abortErr) {
+              results[i] = { status: "rejected", reason: abortErr };
+              stopErr = abortErr;
+              break;
+            }
+          }
+          results[i] = { status: "rejected", reason: e };
+          if (isStopAllErr(e)) stopErr = e;
+          break;
+        }
       }
+      lastEnd = Date.now();
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, batches.length) }, runner));
@@ -164,7 +213,7 @@ function startAiProgress(id, estSec, stages) {
     if (fill) fill.style.width = pct + "%";
     let stage = stages[0][1];
     for (const [at, text] of stages) if (elapsed / estSec >= at) stage = text;
-    if (label) label.textContent = `${noteText || stage + "…"} 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）${elapsed>=25?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
+    if (label) label.textContent = `${noteText || stage + "…"} 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）${elapsed>=20?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
   };
   aiProgressState.set(el, { tick, timer: null });
   tick();
@@ -179,7 +228,7 @@ function startAiProgress(id, estSec, stages) {
         const e1 = (t1 - t0) / 1000, e2 = (Date.now() - t1) / 1000;
         const pct = Math.min(90, 45 + Math.floor((e2 / (est2 || 15)) * 45));
         if (fill) fill.style.width = pct + "%";
-        if (label) label.textContent = `${noteText || text + "…"} 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）${e1+e2>=25?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
+        if (label) label.textContent = `${noteText || text + "…"} 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）${e1+e2>=20?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
       };
       aiProgressState.set(el, { tick: tick2, timer: null });
       tick2();
@@ -813,6 +862,7 @@ function friendlyGeminiError(err) {
   const msg = String(err?.message || err || "");
   const detail = msg + " " + String(err?.code || "") + " " + String(err?.details || "");
   const who = err?.model ? `${modelLabel(err.model)}：` : "";
+  const errDetail = ` [HTTP ${err?.status || "無"} / ${err?.code || "無"}] ${msg.slice(0, 120)}`;
   if (err?.isDetailedList) return msg;
   if (err?.isCancelled) return `${who}已取消這次辨識／生成，沒有繼續等待。下一步：需要時再按一次開始。`;
   if (err?.isTimeout) return `${who}等太久沒有回應，已自動停止，不會一直卡住（這次不扣次數）。下一步：檢查網路後再試，或改選其他模型。`;
@@ -824,24 +874,24 @@ function friendlyGeminiError(err) {
   }
   if (err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(detail)) {
     if (isPerMinuteQuotaErr(err)) {
-      return `${who}請求太頻繁（每分鐘上限），不是今天額度用完。下一步：等 1 分鐘再試，或改選其他模型。`;
+      return `${who}請求太頻繁（每分鐘上限），不是今天額度用完。下一步：等 1 分鐘再試，或改選其他模型。${errDetail}`;
     }
     if (isDailyQuotaErr(err)) {
-      return `${who}今天的免費額度用完了。下一步：改選其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。`;
+      return `${who}今天的免費額度用完了。下一步：改選其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。${errDetail}`;
     }
     return `${who}請求被 Google 擋下（額度或太頻繁，Google 沒寫明是哪一種：${msg.slice(0, 120)}）。下一步：等 1 分鐘再試，或改選其他模型。`;
   }
   if (err?.status === 404 || /not found|NOT_FOUND|not supported|is not available/i.test(detail)) {
-    return `${who}這個模型對你的 API Key／專案沒有開通或已下架。下一步：改選其他模型；想用這個模型，要到 Google AI Studio 確認專案有開通。`;
+    return `${who}這個模型對你的 API Key／專案沒有開通或已下架。下一步：改選其他模型；想用這個模型，要到 Google AI Studio 確認專案有開通。${errDetail}`;
   }
   if (err?.status === 403 || /PERMISSION_DENIED|permission|API has not been used|disabled|restricted/i.test(detail)) {
-    return `${who}API Key 權限不足（專案沒啟用 Gemini API，或 Key 被限制用途）。下一步：到 Google AI Studio 重新領一把 Key 貼上，或檢查專案設定。`;
+    return `${who}API Key 權限不足（專案沒啟用 Gemini API，或 Key 被限制用途）。下一步：到 Google AI Studio 重新領一把 Key 貼上，或檢查專案設定。${errDetail}`;
   }
   if (err?.status === 400 || /INVALID_ARGUMENT/i.test(detail)) {
-    return `${who}Google 拒絕了這次請求（照片太大、格式不支援，或請求內容有問題）。下一步：換一張較清楚、較小的照片再試；一直失敗請把這句話截圖回報。`;
+    return `${who}Google 拒絕了這次請求（照片太大、格式不支援，或請求內容有問題）。下一步：換一張較清楚、較小的照片再試；一直失敗請把這句話截圖回報。${errDetail}`;
   }
   if (err?.status === 500 || err?.status === 503 || /503|overloaded|UNAVAILABLE|high demand|INTERNAL/i.test(detail)) {
-    return `${who}Google 伺服器目前太忙或暫時故障，不是你的問題。下一步：等一下再試，或改選其他模型。`;
+    return `${who}Google 伺服器目前太忙或暫時故障，不是你的問題。下一步：等一下再試，或改選其他模型。${errDetail}`;
   }
   if (/Failed to fetch|NetworkError|network|Load failed/i.test(msg)) {
     return `${who}網路連線失敗，請求沒有送到 Google（這次不算額度）。下一步：檢查網路後再試。`;
@@ -1045,7 +1095,8 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
   /* 原則不設總時間上限；只有核對傳入 20 秒獨立上限 */
   const timeoutMs = opts.timeoutMs || 0;
   let configRetried = false;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  let busyRetries = 0;
+  for (let attempt = 0; attempt < 6; attempt++) {
     let gRes, body;
     const reqT0 = Date.now();
     try {
@@ -1077,6 +1128,16 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
         configRetried = true;
         continue;
       }
+      /* 伺服器繁忙但很快回來（<15 秒）才等 3 秒重試 1 次；等太久就直接失敗，不讓人乾等。
+         429 每日額度、Key 錯誤、403、404 不重試（isBusyHttp 已排除）。核對傳 maxBusyRetries: 0。 */
+      if (isBusyHttp(gRes.status, body) && Date.now() - reqT0 < 15000
+        && busyRetries < (opts.maxBusyRetries ?? 1)) {
+        busyRetries++;
+        opts.onStatus?.("伺服器繁忙，3 秒後重試 1 次…");
+        await sleepWithAbort(3000, modelName);
+        opts.onStatus?.("");
+        continue;
+      }
       throw tagAiError(new Error(body.error?.message || `HTTP ${gRes.status}`), {
         status: gRes.status,
         code: body.error?.status || "",
@@ -1101,8 +1162,9 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
 }
 
 /* 串流生成：邊收邊把完整的 item 物件解析出來，逐張回呼顯示。
-   失敗就直接結束不重試（400 設定降級一次除外）；串流中途的 error 要顯示真正原因。 */
-async function callGeminiJsonStream(apiKey, parts, onItem) {
+   開始前伺服器繁忙且很快回來才等 3 秒重試 1 次（400 設定降級一次除外）；
+   串流中途的 error 要顯示真正原因。 */
+async function callGeminiJsonStream(apiKey, parts, onItem, opts = {}) {
   const modelName = "gemini-3.5-flash-lite";
   const cfg = { useSchema: !getModelCompat(modelName).noSchema, useThinking: false };
   let streamT0 = Date.now();
@@ -1117,13 +1179,28 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
       },
     }),
   }, 0, modelName); };
-  let res = await doFetch();
-  if (!res.ok && res.status === 400 && cfg.useSchema) {
-    const body = await parseGeminiBody(res.clone());
-    if (downgradeConfig400(body, modelName, cfg)) res = await doFetch();
+  let res = null, errBody = null, configRetried = false, busyRetries = 0;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    res = await doFetch();
+    if (res.ok) break;
+    errBody = await parseGeminiBody(res.clone()).catch(() => ({}));
+    if (res.status === 400 && cfg.useSchema && !configRetried && downgradeConfig400(errBody, modelName, cfg)) {
+      configRetried = true;
+      continue;
+    }
+    if (isBusyHttp(res.status, errBody) && Date.now() - streamT0 < 15000
+      && busyRetries < (opts.maxBusyRetries ?? 1)) {
+      busyRetries++;
+      addDebugLog({ model: modelName, status: res.status, ms: Date.now() - streamT0, error: errBody.error?.message || "" });
+      opts.onStatus?.("伺服器繁忙，3 秒後重試 1 次…");
+      await sleepWithAbort(3000, modelName);
+      opts.onStatus?.("");
+      continue;
+    }
+    break;
   }
   if (!res.ok) {
-    const body = await parseGeminiBody(res);
+    const body = errBody || await parseGeminiBody(res);
     noteGeminiResponse(modelName, apiKey, res, body);
     throw tagAiError(new Error(body.error?.message || `HTTP ${res.status}`), {
       status: res.status,
@@ -1253,7 +1330,7 @@ function showSupplementBar(show) {
   if (btn && show) { btn.disabled = aiBusy; btn.textContent = "補生成"; }
 }
 
-/* 使用者按「補生成」才補一輪：缺的卡每批 5 張、最多 2 批同時，只補缺欄位；
+/* 使用者按「補生成」才補一輪：缺的卡每批 5 張、逐批生成，只補缺欄位；
    補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
 async function runSupplementGeneration() {
   if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
@@ -1273,7 +1350,10 @@ async function runSupplementGeneration() {
   const batches = [];
   for (let i = 0; i < inputs.length; i += 5) batches.push(inputs.slice(i, i + 5));
   const results = await runBatchesLimited(batches, (batch) =>
-    callGeminiJsonStream(apiKey, [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ctx.fillOne));
+    callGeminiJsonStream(apiKey, [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ctx.fillOne,
+      { onStatus: (t) => progress.note(t) }),
+    { concurrency: 1, intervalMs: 1500, retryPerMinuteOnce: true, modelName: "gemini-3.5-flash-lite",
+      onStatus: (t) => progress.note(t) });
   for (const r of results) {
     if (r.status === "rejected") { err = r.reason; reason = friendlyGeminiError(r.reason); }
     else if (r.value.finishReason === "MAX_TOKENS") reason = reason || "AI 回傳太長被截斷";
@@ -1409,7 +1489,7 @@ ${jsonTail}`;
         liteJobs.push(() => callGeminiJson(apiKey, [
           { text: `這是${whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
-        ]));
+        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) }));
       }
       sections.forEach((data, si) => {
         if (!data) return;
@@ -1418,7 +1498,7 @@ ${jsonTail}`;
         liteJobs.push(() => callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
-        ]));
+        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) }));
       });
       photoGroups.push({
         wholeData,
@@ -1430,39 +1510,44 @@ ${jsonTail}`;
     const extractModels = [];
     const extractFailures = []; /* {label, reason, err} 逐一記錄，畫面要講清楚為什麼失敗 */
     let sectionResults = [];
-    for (const group of photoGroups) {
-      let usedStrong = false;
-      if (group.wholeData && chosenModel !== "gemini-3.5-flash-lite") {
-const strongModels = [[chosenModel, modelLabel(chosenModel)]];
-        for (let mi = 0; mi < strongModels.length && !usedStrong; mi++) {
-          const [modelId, modelLabel] = strongModels[mi];
-          try {
-            progress.note(`用 ${modelLabel} 抓字中…`);
-            const dataStrong = await callGeminiJson(apiKey, [
-              { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
-              { inline_data: { mime_type: group.mime, data: group.wholeData } },
-            ], modelId, { thinkingLevel: "medium" });
-            if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error(`${modelLabel} 回傳格式不正確`);
-            sectionResults.push({ status: "fulfilled", value: dataStrong });
-            usedStrong = true;
-            extractModels.push(modelLabel);
-          } catch (e) {
-            e = tagAiError(e, { model: e.model || modelId });
-            extractFailures.push({ label: modelLabel, reason: friendlyGeminiError(e), err: e });
-            if (isFatalKeyErr(e)) throw e; /* Key 壞了換模型也沒用，立刻停，不浪費額度 */
-break; /* 手選模型只用那個，失敗就停，不自動換 */
-          }
+    if (!wantLite) {
+      /* Hydrogen / 3.8：不管 1 張或 2 張照片，合併成同一次請求，省一次額度 */
+      const groups = photoGroups.filter((g) => g.wholeData);
+      if (groups.length) {
+        const label = modelLabel(chosenModel);
+        try {
+          progress.note(`用 ${label} 抓字中…`);
+          const prefix = groups.length > 1
+            ? `這次有兩張照片（依序為第 1 張、第 2 張），請合併抓整張所有${wordListMode ? "英文單字" : "標記"}。\n`
+            : `這是整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n`;
+          const dataStrong = await callGeminiJson(apiKey, [
+            { text: prefix + stage1Prompt },
+            ...groups.map((g) => ({ inline_data: { mime_type: g.mime, data: g.wholeData } })),
+          ], chosenModel, { thinkingLevel: "medium", onStatus: (t) => progress.note(t) });
+          if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error(`${label} 回傳格式不正確`);
+          sectionResults.push({ status: "fulfilled", value: dataStrong });
+          extractModels.push(label);
+        } catch (e) {
+          e = tagAiError(e, { model: e.model || chosenModel });
+          extractFailures.push({ label, reason: friendlyGeminiError(e), err: e });
+          if (isFatalKeyErr(e)) throw e; /* Key 壞了換模型也沒用，立刻停，不浪費額度 */
+          /* 手選模型只用那個，失敗就停，不自動換 */
         }
       }
-      if (!usedStrong && wantLite) {
+      progress.note("");
+    } else {
+      for (const group of photoGroups) {
         extractModels.push("Gemini 3.5 Flash Lite");
-        /* Lite 抓字 2 個並行、開始間隔 0.9 秒；失敗就結束不重打，
+        /* Lite 抓字逐塊送出、間隔 1.5 秒；失敗重試只限每分鐘限流／壞 JSON／空回應，
            Key 錯誤／每日額度用完／403/404 立刻停，不再送後面的區塊 */
         const liteResults = await runBatchesLimited(group.liteJobs, (job) => job(),
-          { concurrency: 2, intervalMs: 900 });
+          { concurrency: 1, intervalMs: 1500, modelName: "gemini-3.5-flash-lite",
+            onStatus: (t) => progress.note(t),
+            retryOnceIf: (e) => isPerMinuteQuotaErr(e) || e?.isBadJson || e?.isEmptyResponse });
         sectionResults.push(...liteResults);
+        progress.note("");
+        if (liteResults.some((r) => r.status === "rejected" && isStopAllErr(r.reason))) break;
       }
-      progress.note("");
     }
     const allStrong = extractModels.length > 0 && extractModels.every((m) => m !== "Gemini 3.5 Flash Lite");
     const extractModelLabel = [...new Set(extractModels)].join("＋");
@@ -1582,7 +1667,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
 
-    /* 第二段：分批生成完整卡片（最多 2 批同時），完成一批就填一批 */
+    /* 第二段：分批逐批生成完整卡片，完成一批就填一批 */
     progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
@@ -1660,13 +1745,16 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
       const card = state.extractedItems.find((x) => x._uid === ti);
       return { ...t, missing_fields: cardMissingFields(card) };
     });
-    /* 每批 5 張、最多 2 批同時生成，串流逐張填入畫面；缺卡或缺必要欄位算未完成 */
+    /* 每批 5 張、逐批生成，串流逐張填入畫面；缺卡或缺必要欄位算未完成 */
     let streamErr = null;
     let streamReason = "";
     const genBatches = [];
     for (let i = 0; i < terms.length; i += 5) genBatches.push(terms.slice(i, i + 5));
     const genResults = await runBatchesLimited(genBatches, (batch) =>
-      callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], fillOne));
+      callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], fillOne,
+        { onStatus: (t) => progress.note(t) }),
+      { concurrency: 1, intervalMs: 1500, retryPerMinuteOnce: true, modelName: "gemini-3.5-flash-lite",
+        onStatus: (t) => progress.note(t) });
     for (const r of genResults) {
       if (r.status === "rejected") {
         if (!streamErr || r.reason?.isCancelled) streamErr = r.reason;
@@ -1707,7 +1795,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
         ...(verifyCrops.length
           ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
           : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
-        ], "gemini-3.5-flash-lite", { schema: "verify", timeoutMs: 20000 });
+        ], "gemini-3.5-flash-lite", { schema: "verify", timeoutMs: 20000, maxBusyRetries: 0 });
         const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
         const uids = [];
         for (const name of bad) {
@@ -2865,7 +2953,7 @@ const CHANGELOG = [
     summary: "辨識失敗可一鍵換模型，請求不擠、不亂重送。",
     items: [
       "辨識失敗時，「確認單字」區下方會出現「改用其他模型再試」按鈕，按了才換模型重跑，不會自動換。",
-      "請求改成排隊送出、失敗就停，不再自己擠爆或一直重送耗額度；失敗原因會寫清楚。",
+      "請求改成排隊送出，不再自己擠爆；失敗原因會寫清楚。",
       "模型次數顯示成功和已送出，剩餘次數不把失敗亂扣。",
     ],
     note: "注意：更新後請滑掉重開一次。抓字模型還是自己選，失敗不會自動換。",
@@ -2882,6 +2970,19 @@ const CHANGELOG = [
       "形容詞不再誤合併、手動輸入不洗掉拍照結果、舊單字會掛上新原圖。",
     ],
     note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 25,
+    feature: true,
+    date: "2026-12-23",
+    time: "21:30",
+    summary: "塞車會等一下重試，兩張照片合併辨識。",
+    items: [
+      "Google 塞車很快失敗時，會等 3 秒自動重試 1 次；等太久才失敗就不重試，不讓你乾等。",
+      "選 Gemini 4 Hydrogen 或 Gemini 3.8 Flash 時，兩張照片合併成一次辨識，省一次額度。",
+      "生成和 Lite 抓字改逐批排隊送出，比較不撞每分鐘上限。",
+    ],
+    note: "注意：更新後請滑掉重開一次。抓字模型還是自己選，不會自動換。",
   },
 ];
 
