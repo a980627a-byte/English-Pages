@@ -592,7 +592,7 @@ function extractItemHtml(item, idx) {
             ${item.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
             ${item._localOnly ? `<span class="stamp">局部出現，請確認</span>` : ""}
             ${item._pending ? `<span class="stamp">生成中…</span>` : ""}
-            ${item._genError ? `<span class="stamp">生成失敗：${escapeHtml(item._genError)}</span>` : ""}
+            ${item._genError ? `<span class="stamp">待補：${escapeHtml(String(item._genError).split("：")[0].replace(/^還缺/,"缺"))}</span>` : ""}
           </label>
           <button type="button" class="btn btn-sm btn-danger" onclick="removeExtractItem(${idx})">移除</button>
         </div>
@@ -653,7 +653,7 @@ function extractItemHtml(item, idx) {
           </div>
           <div class="full">
             <span class="field-label">原文</span>
-            <input type="text" value="${escapeHtml(item.original_sentence || '')}" oninput="updateExtractField(${idx}, 'original_sentence', this.value)" />
+            <textarea rows="3" style="width:100%;box-sizing:border-box;resize:vertical;" oninput="updateExtractField(${idx}, 'original_sentence', this.value)">${escapeHtml(item.original_sentence || '')}</textarea>
           </div>
           <div class="full">
             <span class="field-label">例句</span>
@@ -1821,7 +1821,7 @@ ${jsonTail}`;
     }
 
     /* 第一段完成：先把全部單字列出來，第二段逐批把內容填進去 */
-    state.extractedItems = terms.map((t, ti) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", original_sentence: t.context_original || "", _selected: true, _pending: true, _uid: ti, _localOnly: wantLite && !t.fromWhole && t.hitCount === 1 }));
+    state.extractedItems = terms.map((t, ti) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", original_sentence: t.context_original || "", _selected: true, _pending: true, _uid: ti, _localOnly: wantLite && okSections.some((r) => r.value._fromWhole) && !t.fromWhole && t.hitCount === 1 }));
     terms.forEach((t) => { delete t.hitCount; delete t.fromWhole; delete t._wholeContext; delete t._wholeMeaning; });
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
@@ -1993,16 +1993,11 @@ async function saveBatchCards() {
   const chosen = state.extractedItems.filter((x) => x._selected !== false && String(x.term || "").trim());
   const incomplete = chosen.filter((x) => x._pending || missingOf(x).length);
   const complete = chosen.filter((x) => !incomplete.includes(x));
-  const selected = complete
-    .map(({ _selected, _pending, _genError, _edited, _uid, ...rest }) => rest);
-  const blockedMsg = incomplete.length
-    ? `以下沒補生成完，先按補生成：${incomplete.map((x) => `${x.term}（缺${missingOf(x).join("、") || "內容"}）`).join("；")}` : "";
-  if (!selected.length) {
-    showToast(blockedMsg || "請至少勾選一個含中英文的單字");
-    if (blockedMsg) $("extractSummary").textContent = blockedMsg;
-    if (incomplete.length) ensureSupplementCtx();
-    return;
-  }
+  const selected = chosen
+    .map((x) => { const { _selected, _pending, _genError, _edited, _uid, ...rest } = x; return { ...rest, pending_backfill: incomplete.includes(x) || undefined }; });
+  const pendingMsg = incomplete.length
+    ? `以下先存入字庫標待補，之後按補齊舊卡補：${incomplete.map((x) => `${x.term}（缺${missingOf(x).join("、") || "內容"}）`).join("；")}` : "";
+  if (!selected.length) { showToast("請至少勾選一個含中英文的單字"); return; }
 
   const btn = $("saveBatchBtn");
   btn.disabled = true;
@@ -2023,20 +2018,18 @@ async function saveBatchCards() {
       return clean;
     });
     const data = VocabStore.saveBatch(itemsWithNotes, tag);
-    if (!incomplete.length) { state.currentImageDataUrl = ""; state.currentImageDataUrls = []; }
+    state.currentImageDataUrl = ""; state.currentImageDataUrls = [];
     updateStatsUI(data.stats);
     showToast(`已新增 ${data.created_count} 筆、合併重複 ${data.merged_count} 筆`);
-    state.extractedItems = state.extractedItems.filter((x) => !complete.includes(x));
+    state.extractedItems = state.extractedItems.filter((x) => !chosen.includes(x));
     if (!state.extractedItems.length) clearExtractDraft();
     renderExtractedItems();
     state.suspiciousUids = [];
     state.verifyDone = false;
     state.extractSummaryBase = "";
-    if (!incomplete.length) { state.supplementCtx = null; showSupplementBar(false); }
-    $("extractSummary").textContent = incomplete.length
-      ? `完整的已存入字庫。${blockedMsg}`
-      : "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
-    if (incomplete.length) { ensureSupplementCtx(); showToast(blockedMsg); }
+    state.supplementCtx = null; showSupplementBar(false);
+    $("extractSummary").textContent = incomplete.length ? `已存入字庫。${pendingMsg}` : "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
+    if (incomplete.length) showToast(pendingMsg);
   } catch (err) {
     showToast("儲存失敗：" + err.message);
   } finally {
@@ -2459,6 +2452,7 @@ async function runBackfill() {
     const after = currentCard(card.id) || r.card || fresh;
     r.card = after;
     r.remaining = backfillNeeds(after);
+    if (!r.remaining.length && after.pending_backfill) VocabStore.applyBackfill(after.id, { pending_backfill: false });
     r.reason = r.remaining.length ? backfillRemainingReason(r.remaining, gen, err) : "";
     return r;
   };
@@ -2581,6 +2575,7 @@ function renderLibrary(cards, dupById = new Map(), listId = "libraryList") {
           ${dupById.has(Number(c.id)) ? `<span class="stamp stamp-duplicate">重複 ×${dupById.get(Number(c.id)).cards.length}</span>` : ""}
           ${strategyStampHtml(c.ceec_level, c.study_strategy, c.ceec_level_source)}
           ${c.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
+          ${(c.pending_backfill || backfillNeeds(c).length) ? `<span class="stamp">待補</span>` : ""}
           <span class="stamp ${c.last_rating ? `rate-${c.last_rating}` : "stamp-neutral"}">${escapeHtml(
             { 1: "熟悉度：忘記", 2: "熟悉度：模糊", 3: "熟悉度：記得", 4: "熟悉度：超熟" }[c.last_rating] || "尚未標記"
           )}</span>
