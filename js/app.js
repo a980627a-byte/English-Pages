@@ -822,9 +822,10 @@ function noteGeminiResponse(modelName, apiKey, res, body) {
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
   const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
   let useSchema = !!schema;
+  let useThinking = !!opts.thinkingLevel;
   let lastErr = null;
   const timeoutMs = opts.timeoutMs || ((opts.schema === "card" || opts.schema === "backfill") ? 45000 : 60000);
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     let gRes, body;
     try {
       gRes = await fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -834,6 +835,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
           contents: [{ parts }],
           generationConfig: {
             responseMimeType: "application/json",
+            ...(useThinking ? { thinkingConfig: { thinkingLevel: String(opts.thinkingLevel).toUpperCase() } } : {}),
             ...(useSchema ? { responseSchema: schema } : {}),
           },
         }),
@@ -846,10 +848,10 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       break;
     }
     if (!gRes.ok) {
-      /* 模型不接受格式設定時，拿掉格式設定重試一次，不直接失敗 */
-      if (useSchema && gRes.status === 400 && !/API key/i.test(body.error?.message || "")) {
-        useSchema = false;
-        continue;
+      /* 模型不接受思考等級或格式設定時，依序拿掉重試，不直接失敗 */
+      if (gRes.status === 400 && !/API key/i.test(body.error?.message || "")) {
+        if (useThinking) { useThinking = false; continue; }
+        if (useSchema) { useSchema = false; continue; }
       }
       const err = new Error(body.error?.message || `HTTP ${gRes.status}`);
       err.status = gRes.status;
@@ -1086,7 +1088,7 @@ ${jsonTail}`;
             const dataStrong = await callGeminiJson(apiKey, [
               { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
               { inline_data: { mime_type: group.mime, data: group.wholeData } },
-            ], modelId);
+            ], modelId, { thinkingLevel: "medium" });
             if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error(`${modelLabel} 回傳格式不正確`);
             sectionResults.push({ status: "fulfilled", value: dataStrong });
             usedStrong = true;
@@ -1220,7 +1222,7 @@ ${jsonTail}`;
     }
 
     /* 第一段完成：先把全部單字列出來，第二段逐批把內容填進去 */
-    state.extractedItems = terms.map((t) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", _selected: true, _pending: true, _uid: terms.indexOf(t) }));
+    state.extractedItems = terms.map((t, ti) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", original_sentence: t.context_original || "", _selected: true, _pending: true, _uid: ti }));
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
 
@@ -1229,7 +1231,7 @@ ${jsonTail}`;
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
 1. **動詞一律輸出原形（base form），不可保留原句或 variants 的變化形**：不論原句或 variants 是過去式、過去分詞、現在分詞或第三人稱單數，term 都要寫原形，例如 assigned→assign、took/taking/taken/takes→take、went/gone→go；片語中的動詞也用原形，例如 took off→take off、looked forward to→look forward to（保留完整搭配結構，如 take ... into account）。variants 只是同一個字在不同區塊抓到的寫法變形，用來判斷是哪個字，不是 term 的候選寫法。**例外：詞性判定為 adj. 的 ed/ing 形容詞保留原樣**（interested、interesting、bored、tired），只有詞性是動詞（v.）時才還原；被動用法裡的過去分詞仍是動詞，要還原原形。複數名詞還原單數。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
-2. 例句分兩個欄位且都附中文翻譯：original_sentence 放照片原文句（有 context_original 才填，格式「原句（翻譯）」，沒有就空字串）；example_sentence 放一句學測常考例句（格式「例句（翻譯）」）。不要加「原文：」「例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。
+2. original_sentence 一律回空字串：照片原句由程式直接保留，不用你填，也不可改寫。example_sentence 放一句學測常考例句並附中文翻譯（格式「例句（翻譯）」），不可留空。不要加「原文：」「例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。pos、meaning_zh、example_sentence、cloze_sentence、collocations 不可留空。輸入若有 missing_fields，代表補生成，必須把那些欄位填好。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
 5. word_family、synonyms 依「英文 詞性 中文」；confusable_words 若有形近或易混淆字，依「英文 (詞性) 中文：補充例句（中文翻譯）」列出對比，用 vs. 分隔，每個易混淆字都要附一句補充例句（例如 adapt (v.) 適應：We must adapt to change.（我們必須適應改變。） vs. adopt (v.) 領養、採用：They decided to adopt a dog.（他們決定領養一隻狗。））；沒有易混淆字留空。collocations 1-3組依「英文搭配詞 中文」；適合作文替換設 is_essay_vocab=true 並給 essay_template 附中文翻譯，否則 false 且空字串。
@@ -1237,29 +1239,58 @@ ${jsonTail}`;
     let doneCount = 0;
     let failedBatches = 0;
     let lastGenErr = "";
+    /* 必要欄位：缺了就不算完成，會補生成。熟詞僻義、易混淆等可 legitimately 空，不列入。 */
+    const REQUIRED_CARD_FIELDS = ["pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"];
+    const cardMissingFields = (card) => !card ? [...REQUIRED_CARD_FIELDS]
+      : REQUIRED_CARD_FIELDS.filter((k) => !card._edited?.[k] && !String(card[k] || "").trim());
     const fillOne = (gen) => {
       const genKey = normTermKey(gen.term);
-      const idx = state.extractedItems.findIndex((x) => x._pending && (normTermKey(x.term) === genKey
+      const idx = state.extractedItems.findIndex((x) => (x._pending || cardMissingFields(x).length)
+        && (normTermKey(x.term) === genKey
         || (terms[x._uid]?.variants || []).some((v) => normTermKey(v) === genKey)));
       if (idx < 0) return false; /* 對不上就當缺卡，不亂塞到別張 */
       const cur = state.extractedItems[idx];
+      const wasPending = !!cur._pending;
       /* 採用第二段依原句判斷的寫法；使用者已手改過 term 就保留手改的 */
       const chosenTerm = (!cur._edited?.term && genKey && genKey === normTermKey(cur.term))
         ? displayTerm(fixVerbBaseTerm(gen.term, gen.pos, terms[cur._uid]?.variants)) : cur.term;
-      const merged = applyCeecLevel({ ...gen, term: chosenTerm, _selected: cur._selected });
+      const merged = { ...cur, ...gen, term: chosenTerm, _selected: cur._selected };
+      /* 已有內容不被空白或新生成覆蓋；原句由程式保留，生成只能補空白 */
+      for (const key of Object.keys(cur)) {
+        if (key.startsWith("_") || key === "term" || key === "meaning_zh") continue;
+        if (String(cur[key] ?? "").trim() && !String(gen[key] ?? "").trim()) merged[key] = cur[key];
+        else if (key === "original_sentence" && String(cur[key] || "").trim()) merged[key] = cur[key];
+      }
+      if (!String(merged.original_sentence || "").trim()) {
+        merged.original_sentence = terms[cur._uid]?.context_original || gen.original_sentence || "";
+      }
+      /* Lite 中文留空時，手寫中文提示直接放進中文釋義 */
+      if (!String(gen.meaning_zh || "").trim()) {
+        merged.meaning_zh = terms[cur._uid]?.meaning_hint || cur.meaning_zh || "";
+      }
+      applyCeecLevel(merged);
       for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
       merged._edited = cur._edited;
       merged._pending = false;
       merged._uid = cur._uid;
       state.extractedItems[idx] = merged;
       updateExtractCardDom(idx);
-      doneCount++;
-      progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中（第 1 次嘗試）`, 15);
+      if (wasPending) {
+        doneCount++;
+        progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中（第 1 次嘗試）`, 15);
+      }
       return true;
     };
-    /* 一次生成全部單字，串流逐張填入 */
-    const missingTerms = () => terms.filter((t, ti) =>
-      state.extractedItems.some((x) => x._pending && x._uid === ti));
+    /* 一次生成全部單字，串流逐張填入；缺卡或缺必要欄位都算未完成 */
+    const missingTerms = () => terms.filter((t, ti) => {
+      const card = state.extractedItems.find((x) => x._uid === ti);
+      return !card || card._pending || cardMissingFields(card).length > 0;
+    });
+    const supplementInput = (list) => list.map((t) => {
+      const ti = terms.indexOf(t);
+      const card = state.extractedItems.find((x) => x._uid === ti);
+      return { ...t, missing_fields: cardMissingFields(card) };
+    });
     let streamErr = null;
     let streamReason = "";
     try {
@@ -1309,7 +1340,7 @@ ${jsonTail}`;
       progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中（第 ${supplementAttempt} 次嘗試）`, 15);
       try {
         const data = await callGeminiJson(apiKey,
-          [{ text: cardRules + "\n輸入清單：" + JSON.stringify(missing) }],
+          [{ text: cardRules + "\n輸入清單：" + JSON.stringify(supplementInput(missing)) }],
           "gemini-3.5-flash-lite", { schema: "card", timeoutMs: 45000 });
         for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
         if (!missingTerms().length) { streamErr = null; streamReason = ""; break; }
@@ -1328,7 +1359,7 @@ ${jsonTail}`;
         progress.phase(`第二段：逐張補生成第 ${ci + 1}／${perCardList.length} 張「${term.term}」中（第 ${supplementAttempt} 次嘗試）`, 15);
         try {
           const data = await callGeminiJson(apiKey,
-            [{ text: cardRules + "\n輸入清單：" + JSON.stringify([term]) }],
+            [{ text: cardRules + "\n輸入清單：" + JSON.stringify(supplementInput([term])) }],
             "gemini-3.5-flash-lite", { schema: "card", timeoutMs: 45000 });
           for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
           if (!missingTerms().length) { streamErr = null; streamReason = ""; }
@@ -1355,9 +1386,10 @@ ${jsonTail}`;
       lastGenErr = streamReason || friendlyGeminiError(streamErr);
       const missingNames = missingTerms().map((t) => t.term).join("、");
       state.extractedItems.forEach((cur, idx) => {
-        if (cur._pending) {
+        const missingFields = cardMissingFields(cur);
+        if (cur._pending || missingFields.length) {
           cur._pending = false;
-          cur._genError = `這張沒生成出來：${lastGenErr}。單字已保留，可手動補意思，或重新辨識一次。`;
+          cur._genError = `這張還缺 ${missingFields.join("、") || "內容"}：${lastGenErr}。單字與原句已保留，可手動補，或重新辨識一次。`;
           updateExtractCardDom(idx);
         }
       });
