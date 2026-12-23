@@ -1534,7 +1534,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     const stage1 = { summary: "", items: [] };
     const seenTerms = new Map();
     for (const r of okSections) {
-      for (const x of (r.value.items || [])) {
+      for (let x of (r.value.items || [])) {
         if (!x || !String(x.term || "").trim()) continue;
         x = { ...x, context_original: cleanContextOriginal(x.context_original, x.term) };
         const key = normTermKey(x.term);
