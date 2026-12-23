@@ -3009,7 +3009,7 @@ const CHANGELOG = [
     version: 26,
     feature: true,
     date: "2026-12-23",
-    time: "21:40",
+    time: "21:38",
     summary: "Lite 辨識更清楚，局部出現的字會提醒確認。",
     items: [
       "選 Gemini 3.5 Flash Lite 時，改用原圖切上半／下半辨識，顏色不加重，紅筆和鉛筆比較不會混。",
