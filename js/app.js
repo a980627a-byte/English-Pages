@@ -8,6 +8,7 @@ const state = {
   suspiciousUids: [], // 核對後可能沒標記的卡片 _uid（只提醒，不自動刪）
   verifyDone: false, // 核對請求是否已成功完成（失敗/跳過不顯示核對結論）
   extractSummaryBase: "",
+  supplementCtx: null, // 辨識後補生成用（terms/規則/填卡函式），按「補生成」才跑
   captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
   extractModel: "auto", // auto 或指定抓字模型 id
   libraryFilter: "all",
@@ -983,6 +984,62 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
   return { emitted, finishReason, skipped };
 }
 
+
+/* 補生成列：生成完有缺漏才顯示，紅字提醒使用者按，不自動一直等 */
+function showSupplementBar(show) {
+  const bar = $("supplementBar");
+  if (!bar) return;
+  bar.classList.toggle("hidden", !show);
+  bar.style.display = show ? "flex" : "none";
+  const btn = $("supplementBtn");
+  if (btn && show) { btn.disabled = false; btn.textContent = "補生成"; }
+}
+
+/* 使用者按「補生成」才補一輪：缺的卡每批 5 張平行，只補缺欄位；
+   補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
+async function runSupplementGeneration() {
+  const ctx = state.supplementCtx;
+  const btn = $("supplementBtn");
+  if (!ctx || btn?.disabled) return;
+  const missing = ctx.missingTerms();
+  if (!missing.length) { showSupplementBar(false); return; }
+  const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
+  if (!apiKey) { showToast("請先設定並儲存 Gemini API Key"); return; }
+  if (btn) { btn.disabled = true; btn.textContent = "補生成中…"; }
+  beginAiOperation();
+  const progress = startAiProgress("extractProgress", 15, [[0, "補生成中"]]);
+  progress.phase(`補生成 ${missing.length} 張卡片中`, 15);
+  let err = null, reason = "";
+  const inputs = ctx.supplementInput(missing);
+  const batches = [];
+  for (let i = 0; i < inputs.length; i += 5) batches.push(inputs.slice(i, i + 5));
+  const results = await Promise.allSettled(batches.map((batch) =>
+    callGeminiJsonStream(apiKey, [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ctx.fillOne)));
+  for (const r of results) {
+    if (r.status === "rejected") { err = r.reason; reason = friendlyGeminiError(r.reason); }
+    else if (r.value.finishReason === "MAX_TOKENS") reason = reason || "AI 回傳太長被截斷";
+    else if (r.value.skipped) reason = reason || `有 ${r.value.skipped} 張回傳格式壞掉或對不上單字`;
+  }
+  const still = ctx.missingTerms();
+  if (still.length) {
+    if (!reason) reason = "AI 漏回這幾張";
+    ctx.markMissing(reason);
+    state.extractSummaryBase = ctx.summaryBaseClean
+      + `（${still.map((t) => t.term).join("、")} 沒生成出來：${reason}）`;
+    refreshExtractSummary();
+    showSupplementBar(true);
+    progress.fail();
+    showToast(`還有 ${still.length} 張沒生成到，請按補生成`);
+  } else {
+    state.extractSummaryBase = ctx.summaryBaseClean;
+    refreshExtractSummary();
+    showSupplementBar(false);
+    progress.done();
+    showToast("補生成完成，卡片都完整了");
+  }
+  if (btn) { btn.disabled = false; btn.textContent = "補生成"; }
+}
+
 async function runExtraction() {
   if (!state.selectedBlob) return;
   const btn = $("extractBtn");
@@ -993,6 +1050,8 @@ async function runExtraction() {
   state.suspiciousUids = [];
   state.verifyDone = false;
   state.extractSummaryBase = "";
+  state.supplementCtx = null;
+  showSupplementBar(false);
   beginAiOperation();
   const progress = startAiProgress("extractProgress", imgCount > 1 ? 20 : 12, [
     [0, "上傳圖片中"], [0.15, wordListMode ? "第一段：抓全部單字中" : "第一段：抓標記單字中"], [0.95, "快好了"],
@@ -1227,7 +1286,7 @@ ${jsonTail}`;
     renderExtractedItems();
 
     /* 第二段：分批平行生成完整卡片，完成一批就填一批 */
-    progress.phase(`第二段：生成 0/${terms.length} 張卡片中（第 1 次嘗試）`, 15);
+    progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
 1. **動詞一律輸出原形（base form），不可保留原句或 variants 的變化形**：不論原句或 variants 是過去式、過去分詞、現在分詞或第三人稱單數，term 都要寫原形，例如 assigned→assign、took/taking/taken/takes→take、went/gone→go；片語中的動詞也用原形，例如 took off→take off、looked forward to→look forward to（保留完整搭配結構，如 take ... into account）。variants 只是同一個字在不同區塊抓到的寫法變形，用來判斷是哪個字，不是 term 的候選寫法。**例外：詞性判定為 adj. 的 ed/ing 形容詞保留原樣**（interested、interesting、bored、tired），只有詞性是動詞（v.）時才還原；被動用法裡的過去分詞仍是動詞，要還原原形。複數名詞還原單數。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
@@ -1258,8 +1317,8 @@ ${jsonTail}`;
       /* 已有內容不被空白或新生成覆蓋；原句由程式保留，生成只能補空白 */
       for (const key of Object.keys(cur)) {
         if (key.startsWith("_") || key === "term" || key === "meaning_zh") continue;
-        if (String(cur[key] ?? "").trim() && !String(gen[key] ?? "").trim()) merged[key] = cur[key];
-        else if (key === "original_sentence" && String(cur[key] || "").trim()) merged[key] = cur[key];
+        /* 只補空白：已有內容（含原句）不被生成／補生成覆蓋 */
+        if (String(cur[key] ?? "").trim()) merged[key] = cur[key];
       }
       if (!String(merged.original_sentence || "").trim()) {
         merged.original_sentence = terms[cur._uid]?.context_original || gen.original_sentence || "";
@@ -1272,130 +1331,71 @@ ${jsonTail}`;
       for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
       merged._edited = cur._edited;
       merged._pending = false;
+      if (!cardMissingFields(merged).length) delete merged._genError;
       merged._uid = cur._uid;
       state.extractedItems[idx] = merged;
       updateExtractCardDom(idx);
       if (wasPending) {
         doneCount++;
-        progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中（第 1 次嘗試）`, 15);
+        progress.phase(`第二段：生成 ${doneCount}/${terms.length} 張卡片中`, 15);
       }
       return true;
     };
     /* 一次生成全部單字，串流逐張填入；缺卡或缺必要欄位都算未完成 */
     const missingTerms = () => terms.filter((t, ti) => {
       const card = state.extractedItems.find((x) => x._uid === ti);
-      return !card || card._pending || cardMissingFields(card).length > 0;
+      return !!card && (card._pending || cardMissingFields(card).length > 0);
     });
+    const FIELD_LABELS = { pos: "詞性", meaning_zh: "中文釋義", example_sentence: "例句", cloze_sentence: "克漏字", collocations: "搭配詞" };
+    /* 缺漏標記：通知哪幾張、缺什麼，顯示紅字＋「補生成」按鈕，不自動補 */
+    const markMissing = (reason) => {
+      state.extractedItems.forEach((cur, idx) => {
+        const missingFields = cardMissingFields(cur);
+        if (cur._pending || missingFields.length) {
+          cur._pending = false;
+          cur._genError = `還缺${missingFields.map((k) => FIELD_LABELS[k] || k).join("、") || "內容"}：${reason}。單字與原句已保留，請按補生成。`;
+          updateExtractCardDom(idx);
+        }
+      });
+    };
     const supplementInput = (list) => list.map((t) => {
       const ti = terms.indexOf(t);
       const card = state.extractedItems.find((x) => x._uid === ti);
       return { ...t, missing_fields: cardMissingFields(card) };
     });
+    /* 每批 5 張平行生成，串流逐張填入畫面；缺卡或缺必要欄位算未完成 */
     let streamErr = null;
     let streamReason = "";
-    try {
-      const streamResult = await callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(terms) }], fillOne);
-      if (streamResult.finishReason === "MAX_TOKENS") streamReason = "AI 回傳太長被截斷";
-      else if (streamResult.finishReason === "SAFETY" || streamResult.finishReason === "RECITATION") streamReason = "AI 沒有回傳完整內容（被安全機制擋下）";
-      else if (streamResult.skipped) streamReason = `有 ${streamResult.skipped} 張回傳格式壞掉或對不上單字`;
-      else if (missingTerms().length) streamReason = "AI 漏回了這幾張";
-    } catch (err) {
-      streamErr = err;
-      streamReason = friendlyGeminiError(err);
+    const genBatches = [];
+    for (let i = 0; i < terms.length; i += 5) genBatches.push(terms.slice(i, i + 5));
+    const genResults = await Promise.allSettled(genBatches.map((batch) =>
+      callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], fillOne)));
+    for (const r of genResults) {
+      if (r.status === "rejected") {
+        if (!streamErr || r.reason?.isCancelled) streamErr = r.reason;
+        streamReason = friendlyGeminiError(streamErr);
+      } else if (r.value.finishReason === "MAX_TOKENS") streamReason = streamReason || "AI 回傳太長被截斷";
+      else if (r.value.finishReason === "SAFETY" || r.value.finishReason === "RECITATION") streamReason = streamReason || "AI 沒有回傳完整內容（被安全機制擋下）";
+      else if (r.value.skipped) streamReason = streamReason || `有 ${r.value.skipped} 張回傳格式壞掉或對不上單字`;
     }
-    /* 串流結束後檢查還沒填的卡：缺卡一直補到完整，不設總時間上限。
-       已生成好的保留；取消、額度用完或 Key／權限錯誤才停。
-       繁忙或失敗用退避等待再重試，避免快速連打 API 耗額度、撞限流。 */
-    const isDailyQuotaErr = (err) => {
-      const detail = String(err?.message || "") + " " + String(err?.code || "") + " " + String(err?.details || "");
-      if (!(err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED/i.test(detail))) return false;
-      if (/PerMinute|per minute|RATE_LIMIT/i.test(detail) && !/PerDay|per day/i.test(detail)) return false;
-      return /PerDay|per day|daily|quota/i.test(detail);
+    if (!streamReason && missingTerms().length) streamReason = "AI 漏回了這幾張";
+    /* 生成完檢查缺漏：通知哪幾張、缺什麼，顯示「補生成」按鈕，
+       不自動一直補、不讓使用者乾等；使用者按了才補。 */
+    state.supplementCtx = {
+      terms, cardRules, fillOne, missingTerms, supplementInput, markMissing,
+      summaryBaseClean: stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：",
     };
-    const isSupplementStopErr = (err) => !!err && (err.isCancelled || isFatalKeyErr(err) || isDailyQuotaErr(err)
-      || err.status === 400 || err.status === 403 || err.status === 404);
-    const waitSupplement = async (ms) => {
-      if (ms <= 0) return;
-      progress.note(`等待 ${Math.ceil(ms / 1000)} 秒後繼續補生成…`);
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, ms);
-        const signal = activeAiController?.signal;
-        if (!signal) return;
-        if (signal.aborted) { clearTimeout(timer); reject(aiCancelError("gemini-3.5-flash-lite")); return; }
-        signal.addEventListener("abort", () => { clearTimeout(timer); reject(aiCancelError("gemini-3.5-flash-lite")); }, { once: true });
-      });
-      progress.note("");
-    };
-    let supplementAttempt = 1;
-    let supplementBackoffMs = isRateLimitErr(streamErr) ? 8000 : 2000;
-    while (missingTerms().length && !isSupplementStopErr(streamErr)) {
-      supplementAttempt++;
-      try {
-        await waitSupplement(supplementBackoffMs);
-      } catch (err) {
-        streamErr = err; streamReason = friendlyGeminiError(err); break;
-      }
-      const missing = missingTerms();
-      const beforeCount = missing.length;
-      progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中（第 ${supplementAttempt} 次嘗試）`, 15);
-      try {
-        const data = await callGeminiJson(apiKey,
-          [{ text: cardRules + "\n輸入清單：" + JSON.stringify(supplementInput(missing)) }],
-          "gemini-3.5-flash-lite", { schema: "card", timeoutMs: 45000 });
-        for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
-        if (!missingTerms().length) { streamErr = null; streamReason = ""; break; }
-        streamErr = new Error("生成結果不完整");
-        streamReason = "補生成後 AI 還是漏回或格式壞掉，會繼續補";
-      } catch (err) {
-        streamErr = err; streamReason = friendlyGeminiError(err);
-        if (isSupplementStopErr(err)) break;
-      }
-      /* 整批補完還缺：逐張補一次，壞一張不會整批失敗 */
-      const perCardList = missingTerms();
-      for (let ci = 0; ci < perCardList.length && missingTerms().length; ci++) {
-        const term = perCardList[ci];
-        if (!missingTerms().some((t) => t.term === term.term)) continue;
-        if (isSupplementStopErr(streamErr)) break;
-        progress.phase(`第二段：逐張補生成第 ${ci + 1}／${perCardList.length} 張「${term.term}」中（第 ${supplementAttempt} 次嘗試）`, 15);
-        try {
-          const data = await callGeminiJson(apiKey,
-            [{ text: cardRules + "\n輸入清單：" + JSON.stringify(supplementInput([term])) }],
-            "gemini-3.5-flash-lite", { schema: "card", timeoutMs: 45000 });
-          for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
-          if (!missingTerms().length) { streamErr = null; streamReason = ""; }
-          else if (!missingTerms().some((t) => t.term === term.term)) { streamErr = null; streamReason = ""; }
-          else streamReason = "AI 漏回這張，或回傳的單字對不上，會繼續補";
-        } catch (err) {
-          streamErr = err; streamReason = friendlyGeminiError(err);
-          if (isSupplementStopErr(err)) break;
-          /* 單張失敗先等一下再補下一張，不快速連打 */
-          try { await waitSupplement(isRateLimitErr(err) ? 15000 : 5000); }
-          catch (waitErr) { streamErr = waitErr; streamReason = friendlyGeminiError(waitErr); break; }
-        }
-      }
-      if (!missingTerms().length) { streamErr = null; streamReason = ""; break; }
-      if (isSupplementStopErr(streamErr)) break;
-      /* 有進展就縮短等待；沒進展就拉長退避，最長等 60 秒再試 */
-      supplementBackoffMs = missingTerms().length < beforeCount
-        ? 2000
-        : Math.min(60000, Math.max(5000, supplementBackoffMs * 2));
-      if (isRateLimitErr(streamErr)) supplementBackoffMs = Math.max(supplementBackoffMs, 30000);
-    }
     if (missingTerms().length) {
       failedBatches = 1;
       lastGenErr = streamReason || friendlyGeminiError(streamErr);
-      const missingNames = missingTerms().map((t) => t.term).join("、");
-      state.extractedItems.forEach((cur, idx) => {
-        const missingFields = cardMissingFields(cur);
-        if (cur._pending || missingFields.length) {
-          cur._pending = false;
-          cur._genError = `這張還缺 ${missingFields.join("、") || "內容"}：${lastGenErr}。單字與原句已保留，可手動補，或重新辨識一次。`;
-          updateExtractCardDom(idx);
-        }
-      });
-      stage1.summary = (stage1.summary || "") + `（${missingNames} 沒生成出來：${lastGenErr}）`;
+      markMissing(lastGenErr);
+      stage1.summary = (stage1.summary || "")
+        + `（${missingTerms().map((t) => t.term).join("、")} 沒生成出來：${lastGenErr}）`;
+      showSupplementBar(true);
+    } else {
+      showSupplementBar(false);
     }
-/* 核對（只限訂正辨識）：生成完成後才跑，不搶生成額度，逐個檢查是否真的有紅筆/螢光筆標記。
+    /* 核對（只限訂正辨識）：生成完成後才跑，不搶生成額度，逐個檢查是否真的有紅筆/螢光筆標記。
        只提醒、不刪除、不取消勾選；失敗就默默跳過，不擋生成。 */
     if (!wordListMode && !allStrong && !streamErr?.isCancelled) {
       const verifyPrompt = `你是核對員。附圖是同一張照片切成的上/中/下放大區塊（有重疊）。下面清單是辨識出的單字，請逐個在圖裡找到每個字，檢查它有沒有被紅筆或螢光筆標記。只要清單裡有字沒被標記，就列出來。
@@ -1427,7 +1427,7 @@ ${jsonTail}`;
     state.extractSummaryBase = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     refreshExtractSummary();
     progress.done();
-    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字（生成失敗：${lastGenErr}，已保留單字請手動補意思）` : `抓出 ${state.extractedItems.length} 個筆記單字`);
+    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字，有沒生成到的，請按補生成` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
     const reason = friendlyGeminiError(err);
@@ -1477,6 +1477,8 @@ async function saveBatchCards() {
     state.suspiciousUids = [];
     state.verifyDone = false;
     state.extractSummaryBase = "";
+    state.supplementCtx = null;
+    showSupplementBar(false);
     $("extractSummary").textContent = "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
   } catch (err) {
     showToast("儲存失敗：" + err.message);
@@ -2225,6 +2227,7 @@ function bindEvents() {
   });
   setExtractModel(localStorage.getItem("gsat_extract_model") || "auto");
   $("extractBtn").addEventListener("click", runExtraction);
+  $("supplementBtn")?.addEventListener("click", runSupplementGeneration);
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
 
   $("manualWordAddBtn").addEventListener("click", () => generateCardFromWord());
@@ -2463,7 +2466,6 @@ const CHANGELOG = [
     summary: "辨識／生成等太久自動停，可取消；成功才扣次數。",
     items: [
       "辨識和生成不會再一直卡住：等太久會自動停止並寫明原因，進度旁邊也可以按「取消」。",
-      "卡片補生成變快：只補缺少的卡、最多補 60 秒，進度會顯示補到第幾張；補不出來的卡會寫明是哪個字、為什麼失敗，單字會保留。",
       "請求次數改成成功才扣：Google 伺服器忙、網路失敗、Key 錯誤、模型沒開通都不扣次數；今天額度真的用完會直接標示。",
     ],
     note: "注意：次數仍是手機自己算的估算。更新後請滑掉重開一次。",
@@ -2527,6 +2529,18 @@ const CHANGELOG = [
       "「補齊舊卡」依原文判斷：動詞還原原形，已有原形卡會自動合併（紀錄、星星、原圖保留）；-ed／-ing 形容詞保留。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 21,
+    feature: true,
+    date: "2026-12-23",
+    time: "17:28",
+    summary: "生成改分批，沒生成到的請按「補生成」。",
+    items: [
+      "拍照辨識後卡片改成分批生成，逐張填入，不用等全部寫完。",
+      "有卡片沒生成到或缺中文、例句，會寫明是哪幾張、缺什麼，旁邊有紅字提醒：請按「補生成」補齊，不會自動一直等。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
   },
 ];
 
