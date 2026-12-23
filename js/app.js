@@ -1272,47 +1272,83 @@ ${jsonTail}`;
       streamErr = err;
       streamReason = friendlyGeminiError(err);
     }
-    /* 串流結束後檢查還沒填的卡：先整批補一次，還缺就逐張補，
-       已生成好的保留，壞一張不會整批失敗 */
-    const supplementDeadline = Date.now() + 60000;
-    if (missingTerms().length && !streamErr?.isCancelled) {
-      const missing = missingTerms();
-      progress.note(isRateLimitErr(streamErr)
-        ? `請求太頻繁，等待後補生成剩餘 ${missing.length} 張…`
-        : `補生成剩餘 ${missing.length} 張卡片中…`);
-      await sleepMs(Math.min(isRateLimitErr(streamErr) ? 8000 : 2000, Math.max(0, supplementDeadline - Date.now())));
+    /* 串流結束後檢查還沒填的卡：缺卡一直補到完整，不設總時間上限。
+       已生成好的保留；取消、額度用完或 Key／權限錯誤才停。
+       繁忙或失敗用退避等待再重試，避免快速連打 API 耗額度、撞限流。 */
+    const isDailyQuotaErr = (err) => {
+      const detail = String(err?.message || "") + " " + String(err?.code || "") + " " + String(err?.details || "");
+      if (!(err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED/i.test(detail))) return false;
+      if (/PerMinute|per minute|RATE_LIMIT/i.test(detail) && !/PerDay|per day/i.test(detail)) return false;
+      return /PerDay|per day|daily|quota/i.test(detail);
+    };
+    const isSupplementStopErr = (err) => !!err && (err.isCancelled || isFatalKeyErr(err) || isDailyQuotaErr(err)
+      || err.status === 400 || err.status === 403 || err.status === 404);
+    const waitSupplement = async (ms) => {
+      if (ms <= 0) return;
+      progress.note(`等待 ${Math.ceil(ms / 1000)} 秒後繼續補生成…`);
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        const signal = activeAiController?.signal;
+        if (!signal) return;
+        if (signal.aborted) { clearTimeout(timer); reject(aiCancelError("gemini-3.5-flash-lite")); return; }
+        signal.addEventListener("abort", () => { clearTimeout(timer); reject(aiCancelError("gemini-3.5-flash-lite")); }, { once: true });
+      });
       progress.note("");
-      progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中（第 2 次嘗試）`, 15);
+    };
+    let supplementAttempt = 1;
+    let supplementBackoffMs = isRateLimitErr(streamErr) ? 8000 : 2000;
+    while (missingTerms().length && !isSupplementStopErr(streamErr)) {
+      supplementAttempt++;
+      try {
+        await waitSupplement(supplementBackoffMs);
+      } catch (err) {
+        streamErr = err; streamReason = friendlyGeminiError(err); break;
+      }
+      const missing = missingTerms();
+      const beforeCount = missing.length;
+      progress.phase(`第二段：補生成剩餘 ${missing.length} 張卡片中（第 ${supplementAttempt} 次嘗試）`, 15);
       try {
         const data = await callGeminiJson(apiKey,
           [{ text: cardRules + "\n輸入清單：" + JSON.stringify(missing) }],
-          "gemini-3.5-flash-lite", { schema: "card", timeoutMs: Math.max(5000, Math.min(45000, supplementDeadline - Date.now())) });
+          "gemini-3.5-flash-lite", { schema: "card", timeoutMs: 45000 });
         for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
-        if (missingTerms().length) { streamErr = new Error("生成結果不完整"); streamReason = "補生成後 AI 還是漏回或格式壞掉"; }
-        else { streamErr = null; streamReason = ""; }
+        if (!missingTerms().length) { streamErr = null; streamReason = ""; break; }
+        streamErr = new Error("生成結果不完整");
+        streamReason = "補生成後 AI 還是漏回或格式壞掉，會繼續補";
       } catch (err) {
         streamErr = err; streamReason = friendlyGeminiError(err);
+        if (isSupplementStopErr(err)) break;
       }
-    }
-    const perCardList = missingTerms();
-    for (let ci = 0; ci < perCardList.length && missingTerms().length; ci++) {
-      const term = perCardList[ci];
-      if (!missingTerms().some((t) => t.term === term.term)) continue;
-      if (streamErr?.isCancelled) break;
-      if (Date.now() >= supplementDeadline) { streamReason = "補生成已達 60 秒上限，先停下來避免一直等"; break; }
-      progress.phase(`第二段：逐張補生成第 ${ci + 1}／${perCardList.length} 張「${term.term}」中（最後一次嘗試）`, 15);
-      try {
-        const data = await callGeminiJson(apiKey,
-          [{ text: cardRules + "\n輸入清單：" + JSON.stringify([term]) }],
-          "gemini-3.5-flash-lite", { schema: "card", timeoutMs: Math.max(5000, Math.min(45000, supplementDeadline - Date.now())) });
-        for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
-        if (!missingTerms().some((t) => t.term === term.term)) { streamErr = null; streamReason = ""; }
-        else streamReason = "AI 漏回這張，或回傳的單字對不上";
-      } catch (err) {
-        streamErr = err; streamReason = friendlyGeminiError(err);
-        if (err?.isCancelled) break;
-        if (isRateLimitErr(err)) await sleepMs(Math.min(8000, Math.max(0, supplementDeadline - Date.now())));
+      /* 整批補完還缺：逐張補一次，壞一張不會整批失敗 */
+      const perCardList = missingTerms();
+      for (let ci = 0; ci < perCardList.length && missingTerms().length; ci++) {
+        const term = perCardList[ci];
+        if (!missingTerms().some((t) => t.term === term.term)) continue;
+        if (isSupplementStopErr(streamErr)) break;
+        progress.phase(`第二段：逐張補生成第 ${ci + 1}／${perCardList.length} 張「${term.term}」中（第 ${supplementAttempt} 次嘗試）`, 15);
+        try {
+          const data = await callGeminiJson(apiKey,
+            [{ text: cardRules + "\n輸入清單：" + JSON.stringify([term]) }],
+            "gemini-3.5-flash-lite", { schema: "card", timeoutMs: 45000 });
+          for (const gen of (data.items || [])) if (gen && gen.term) fillOne(gen);
+          if (!missingTerms().length) { streamErr = null; streamReason = ""; }
+          else if (!missingTerms().some((t) => t.term === term.term)) { streamErr = null; streamReason = ""; }
+          else streamReason = "AI 漏回這張，或回傳的單字對不上，會繼續補";
+        } catch (err) {
+          streamErr = err; streamReason = friendlyGeminiError(err);
+          if (isSupplementStopErr(err)) break;
+          /* 單張失敗先等一下再補下一張，不快速連打 */
+          try { await waitSupplement(isRateLimitErr(err) ? 15000 : 5000); }
+          catch (waitErr) { streamErr = waitErr; streamReason = friendlyGeminiError(waitErr); break; }
+        }
       }
+      if (!missingTerms().length) { streamErr = null; streamReason = ""; break; }
+      if (isSupplementStopErr(streamErr)) break;
+      /* 有進展就縮短等待；沒進展就拉長退避，最長等 60 秒再試 */
+      supplementBackoffMs = missingTerms().length < beforeCount
+        ? 2000
+        : Math.min(60000, Math.max(5000, supplementBackoffMs * 2));
+      if (isRateLimitErr(streamErr)) supplementBackoffMs = Math.max(supplementBackoffMs, 30000);
     }
     if (missingTerms().length) {
       failedBatches = 1;
