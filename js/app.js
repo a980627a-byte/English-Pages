@@ -385,6 +385,34 @@ function applyCeecLevel(inputItem) {
   return item;
 }
 
+/* 句首大寫正規化：普通單字存小寫，專有名詞保留。
+   判斷證據：CEEC 詞表有此字=普通字；原句中非句首仍大寫=專有名詞；
+   星期/月份/語言/國籍等固定專有名詞保留；縮寫與字中大寫保留；
+   中文意思寫明人名/地名等也保留。無證據的句首大寫視為普通字小寫。 */
+const PROPER_WORDS = new Set(("monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december english chinese japanese korean french german spanish italian russian arabic hindi taiwanese american british canadian australian european asian african taiwan china japan korea america britain france germany italy spain russia india thailand vietnam philippines indonesia malaysia singapore hongkong christmas halloween thanksgiving easter").split(" "));
+function normalizeTermCase(term, context, meaning) {
+  const t = String(term || "").trim();
+  if (!t) return t;
+  const ctx = String(context || "");
+  const mean = String(meaning || "");
+  const properMeaning = /(人名|地名|國名|國家|城市|語言|民族|節日|品牌|公司|學校|河流|山名|海洋|台灣|中國|日本|韓國|美國|英國|法國|德國)/.test(mean);
+  return t.split(/(\s+|\.\.\.)/).map((part) => {
+    if (!part || /^\s+$/.test(part) || part === "...") return part;
+    return part.split("-").map((w) => {
+      if (!/^[A-Z][a-z']+$/.test(w)) return w; /* 小寫/縮寫/字中大寫不動 */
+      const lower = w.toLowerCase();
+      if (PROPER_WORDS.has(lower) || properMeaning) return w;
+      if (lookupCeecLevel(lower)) return lower;
+      /* 原句非句首位置仍大寫，視為專有名詞 */
+      const re = new RegExp("(^|[.!?\"'“”‘’]\\s+)" + w + "\\b");
+      const midRe = new RegExp("[a-z,;:)]\\s+" + w + "\\b");
+      if (midRe.test(ctx)) return w;
+      if (new RegExp("\\b" + lower + "\\b").test(ctx)) return lower;
+      return lower;
+    }).join("-");
+  }).join("");
+}
+
 function switchTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
@@ -1637,7 +1665,7 @@ ${jsonTail}`;
         x = { ...x, context_original: cleanContextOriginal(x.context_original, x.term) };
         const key = normTermKey(x.term);
         if (!key) continue;
-        const form = displayTerm(x.term);
+        const form = normalizeTermCase(displayTerm(x.term), x.context_original, x.meaning_hint);
         if (!seenTerms.has(key)) {
           seenTerms.set(key, stage1.items.length);
           countedInSection.add(key);
@@ -1714,7 +1742,7 @@ ${jsonTail}`;
       const wasPending = !!cur._pending;
       /* 採用第二段依原句判斷的寫法；使用者已手改過 term 就保留手改的 */
       const chosenTerm = (!cur._edited?.term && genKey && genKey === normTermKey(cur.term))
-        ? displayTerm(fixVerbBaseTerm(gen.term, gen.pos, terms[cur._uid]?.variants)) : cur.term;
+        ? normalizeTermCase(displayTerm(fixVerbBaseTerm(gen.term, gen.pos, terms[cur._uid]?.variants)), cur.original_sentence || terms[cur._uid]?.context_original, gen.meaning_zh) : cur.term;
       const merged = { ...cur, ...gen, term: chosenTerm, _selected: cur._selected };
       /* 已有內容不被空白或新生成覆蓋；原句由程式保留，生成只能補空白 */
       for (const key of Object.keys(cur)) {
@@ -1876,7 +1904,7 @@ async function saveBatchCards() {
         card_count: selected.length,
       }));
     }
-    const itemsWithNotes = selected.map((it) => applyCeecLevel(it)).map((it) => {
+    const itemsWithNotes = selected.map((it) => applyCeecLevel(it._edited?.term ? it : { ...it, term: normalizeTermCase(it.term, it.original_sentence, it.meaning_zh) })).map((it) => {
       const clean = { ...it, notes: savedNotes };
       for (const key of Object.keys(clean)) if (key.startsWith("_")) delete clean[key];
       return clean;
@@ -1948,7 +1976,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
 請只回傳純 JSON 物件：{"summary":"...","items":[{"term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"必須會拼寫（應付中譯英與作文）","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const data = await callGeminiJson(apiKey, [{ text: promptText }],
       "gemini-3.5-flash-lite", { schema: "card", retryOnBadJson: true });
-    const items = (data.items || []).map((item) => applyCeecLevel({ ...item, term: fixVerbBaseTerm(item.term, item.pos), _selected: true }));
+    const items = (data.items || []).map((item) => applyCeecLevel({ ...item, term: normalizeTermCase(fixVerbBaseTerm(item.term, item.pos), "", item.meaning_zh), _selected: true }));
     if (!items.length) throw new Error("生成不到這個單字，請檢查拼字");
     const hadPhotoItems = state.extractedItems.length > 0;
     if (!hadPhotoItems) { state.currentImageDataUrl = ""; state.currentImageDataUrls = []; }
@@ -3027,6 +3055,16 @@ const CHANGELOG = [
     items: [
       "選 Gemini 3.5 Flash Lite 時，改用原圖切上半／下半辨識，顏色不加重，紅筆和鉛筆比較不會混。",
       "只在局部切圖出現、整張沒看到的字，會標「局部出現，請確認」，不會自動刪掉。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 27,
+    date: "2026-12-23",
+    time: "22:32",
+    summary: "句首大寫的普通單字會存成小寫，專有名詞保留。",
+    items: [
+      "辨識到句首大寫的普通單字，存入字庫時自動改小寫；專有名詞仍保留大寫。",
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
