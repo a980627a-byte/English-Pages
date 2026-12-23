@@ -79,10 +79,12 @@ function setAiBusy(busy) {
   for (const id of AI_LOCK_BTN_IDS) {
     const b = $(id);
     if (!b) continue;
-    if (busy) b.disabled = true;
-    else if (id === "extractBtn") b.disabled = !state.selectedBlob;
-    else if (id === "supplementBtn") b.disabled = $("supplementBar")?.classList.contains("hidden");
-    else b.disabled = false;
+    try {
+      if (busy) b.disabled = true;
+      else if (id === "extractBtn") b.disabled = !state.selectedBlob;
+      else if (id === "supplementBtn") b.disabled = !!$("supplementBar")?.classList.contains("hidden");
+      else b.disabled = false;
+    } catch (_) { /* 鎖按鈕失敗不能擋辨識 */ }
   }
 }
 function beginAiOperation() {
@@ -654,6 +656,25 @@ const MODEL_INFO = {
   "gemini-3.5-flash-lite": { label: "Gemini 3.5 Flash Lite", short: "Lite", strength: "額度最多（生成也用它）", dailyLimit: 500 },
 };
 const modelLabel = (id) => MODEL_INFO[id]?.label || id || "AI";
+/* Safari 的原生錯誤（DOMException 等）不能加自訂欄位，直接賦值會丟
+   「Attempted to assign to readonly property」蓋掉真正原因。
+   標記失敗就包一層普通 Error，保留原訊息與欄位。 */
+function tagAiError(err, props) {
+  try {
+    for (const [k, v] of Object.entries(props || {})) err[k] = v;
+    /* 非嚴格模式下賦值失敗可能不丟錯，檢查有沒有真的寫進去 */
+    for (const [k, v] of Object.entries(props || {})) if (err[k] !== v) throw new Error("readonly");
+    return err;
+  } catch (_) {
+    const e = new Error(err?.message || String(err || "AI 處理失敗"));
+    for (const k of ["status", "code", "details", "finishReason", "blockReason", "isCancelled", "isTimeout", "isBadJson", "isEmptyResponse", "isDetailedList", "model"]) {
+      try { if (err?.[k] !== undefined) e[k] = err[k]; } catch (_) {}
+    }
+    try { Object.assign(e, props || {}); } catch (_) {}
+    try { e.cause = err; } catch (_) {}
+    return e;
+  }
+}
 /* Google 免費額度以太平洋時間午夜重置，計數日期跟著太平洋走 */
 function pacificDateKey() {
   try {
@@ -675,32 +696,40 @@ function loadModelUsage(apiKey) {
     data = { date: today, keyFp: fp, counts: {} };
   }
   if (apiKey && !data.keyFp) data.keyFp = fp;
+  const plain = (v) => (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+  data.counts = plain(data.counts);
+  data.sentCounts = plain(data.sentCounts);
+  data.exhausted = plain(data.exhausted);
   return data;
 }
 function saveModelUsage(data) {
   try { localStorage.setItem("gsat_model_usage", JSON.stringify(data)); } catch (e) { /* 存不了就只顯示 */ }
-  renderModelUsage();
+  try { renderModelUsage(); } catch (e) { /* 顯示失敗不能擋辨識 */ }
 }
 function countSentRequest(modelId, apiKey) {
-  if (!MODEL_INFO[modelId]) return;
-  const data = loadModelUsage(apiKey);
-  data.sentCounts = data.sentCounts || {};
-  data.sentCounts[modelId] = (data.sentCounts[modelId] || 0) + 1;
-  saveModelUsage(data);
+  try {
+    if (!MODEL_INFO[modelId]) return;
+    const data = loadModelUsage(apiKey);
+    data.sentCounts[modelId] = (data.sentCounts[modelId] || 0) + 1;
+    saveModelUsage(data);
+  } catch (e) { /* 計數失敗不能擋辨識 */ }
 }
 function countModelRequest(modelId, apiKey) {
-  if (!MODEL_INFO[modelId]) return;
-  const data = loadModelUsage(apiKey);
-  data.counts[modelId] = Math.min(MODEL_INFO[modelId].dailyLimit, (data.counts[modelId] || 0) + 1);
-  saveModelUsage(data);
+  try {
+    if (!MODEL_INFO[modelId]) return;
+    const data = loadModelUsage(apiKey);
+    data.counts[modelId] = Math.min(MODEL_INFO[modelId].dailyLimit, (data.counts[modelId] || 0) + 1);
+    saveModelUsage(data);
+  } catch (e) { /* 計數失敗不能擋辨識 */ }
 }
 function markModelExhausted(modelId, apiKey) {
-  if (!MODEL_INFO[modelId]) return;
-  const data = loadModelUsage(apiKey);
-  data.counts[modelId] = MODEL_INFO[modelId].dailyLimit;
-  data.exhausted = data.exhausted || {};
-  data.exhausted[modelId] = true;
-  saveModelUsage(data);
+  try {
+    if (!MODEL_INFO[modelId]) return;
+    const data = loadModelUsage(apiKey);
+    data.counts[modelId] = MODEL_INFO[modelId].dailyLimit;
+    data.exhausted[modelId] = true;
+    saveModelUsage(data);
+  } catch (e) { /* 計數失敗不能擋辨識 */ }
 }
 const quotaErrText = (err) => String(err?.message || "") + " " + String(err?.details || "") + " " + String(err?.code || "");
 const isDailyQuotaErr = (err) => err?.status === 429 && /PerDay|per day|daily/i.test(quotaErrText(err));
@@ -817,10 +846,7 @@ function parseGeminiJsonText(rawText, noSalvage = false) {
     const items = salvageJsonItems(text);
     if (items.length) return { items };
   }
-  const err = new Error("AI 回傳格式壞掉");
-  err.isBadJson = true;
-  err.cause = lastErr;
-  throw err;
+  throw tagAiError(new Error("AI 回傳格式壞掉"), { isBadJson: true, cause: lastErr });
 }
 
 function geminiCandidateText(body) {
@@ -829,12 +855,10 @@ function geminiCandidateText(body) {
 
 
 function aiTimeoutError(modelName) {
-  const e = new Error("等太久沒有回應");
-  e.isTimeout = true; e.model = modelName; return e;
+  return tagAiError(new Error("等太久沒有回應"), { isTimeout: true, model: modelName });
 }
 function aiCancelError(modelName) {
-  const e = new Error("已取消");
-  e.isCancelled = true; e.model = modelName; return e;
+  return tagAiError(new Error("已取消"), { isCancelled: true, model: modelName });
 }
 async function fetchGemini(url, options, timeoutMs, modelName) {
   const ctrl = new AbortController();
@@ -851,7 +875,7 @@ async function fetchGemini(url, options, timeoutMs, modelName) {
   } catch (e) {
     if (external?.aborted) throw aiCancelError(modelName);
     if (timedOut) throw aiTimeoutError(modelName);
-    e.model = modelName; throw e;
+    throw tagAiError(e, { model: modelName });
   } finally {
     clearTimeout(timer);
     if (external) external.removeEventListener("abort", onAbort);
@@ -868,12 +892,12 @@ function noteGeminiResponse(modelName, apiKey, res, body) {
 
 const isConfig400 = (body) => /thinking|schema|responseMimeType|responseSchema|generationConfig/i.test(String(body?.error?.message || "") + " " + JSON.stringify(body?.error?.details || ""));
 function emptyResponseError(body, modelName) {
-  const e = new Error("AI 回傳是空的");
-  e.isEmptyResponse = true;
-  e.finishReason = body?.candidates?.[0]?.finishReason || "";
-  e.blockReason = body?.promptFeedback?.blockReason || "";
-  e.model = modelName;
-  return e;
+  return tagAiError(new Error("AI 回傳是空的"), {
+    isEmptyResponse: true,
+    finishReason: body?.candidates?.[0]?.finishReason || "",
+    blockReason: body?.promptFeedback?.blockReason || "",
+    model: modelName,
+  });
 }
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
   const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
@@ -902,7 +926,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       body = await gRes.json().catch(() => ({}));
       noteGeminiResponse(modelName, apiKey, gRes, body);
     } catch (e) {
-      e.model = modelName;
+      e = tagAiError(e, { model: modelName });
       lastErr = e;
       break;
     }
@@ -914,12 +938,12 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
         useSchema = false;
         continue;
       }
-      const err = new Error(body.error?.message || `HTTP ${gRes.status}`);
-      err.status = gRes.status;
-      err.code = body.error?.status || "";
-      err.details = JSON.stringify(body.error?.details || "");
-      err.model = modelName;
-      throw err;
+      throw tagAiError(new Error(body.error?.message || `HTTP ${gRes.status}`), {
+        status: gRes.status,
+        code: body.error?.status || "",
+        details: JSON.stringify(body.error?.details || ""),
+        model: modelName,
+      });
     }
     const finishReason = body.candidates?.[0]?.finishReason || "";
     const rawText = geminiCandidateText(body);
@@ -927,8 +951,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
     try {
       return parseGeminiJsonText(rawText);
     } catch (e) {
-      e.finishReason = finishReason;
-      e.model = modelName;
+      e = tagAiError(e, { finishReason, model: modelName });
       lastErr = e;
       /* 格式壞掉：允許重試的路徑（生成/手動/補齊）自動再請求一次 */
       if (opts.retryOnBadJson && attempt < 1) continue;
@@ -960,12 +983,12 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     noteGeminiResponse("gemini-3.5-flash-lite", apiKey, res, body);
-    const err = new Error(body.error?.message || `HTTP ${res.status}`);
-    err.status = res.status;
-    err.code = body.error?.status || "";
-    err.details = JSON.stringify(body.error?.details || "");
-    err.model = "gemini-3.5-flash-lite";
-    throw err;
+    throw tagAiError(new Error(body.error?.message || `HTTP ${res.status}`), {
+      status: res.status,
+      code: body.error?.status || "",
+      details: JSON.stringify(body.error?.details || ""),
+      model: "gemini-3.5-flash-lite",
+    });
   }
   countModelRequest("gemini-3.5-flash-lite", apiKey);
   let finishReason = "";
@@ -1216,7 +1239,7 @@ const strongModels = [[chosenModel, modelLabel(chosenModel)]];
             usedStrong = true;
             extractModels.push(modelLabel);
           } catch (e) {
-            e.model = e.model || modelId;
+            e = tagAiError(e, { model: e.model || modelId });
             extractFailures.push({ label: modelLabel, reason: friendlyGeminiError(e) });
             if (isFatalKeyErr(e)) throw e; /* Key 壞了換模型也沒用，立刻停，不浪費額度 */
 break; /* 手選模型只用那個，失敗就停，不自動換 */
@@ -1250,17 +1273,15 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     const extractModelLabel = [...new Set(extractModels)].join("＋");
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
-      const liteErr = sectionResults.find((r) => r.status === "rejected")?.reason;
+      let liteErr = sectionResults.find((r) => r.status === "rejected")?.reason;
       if (liteErr && !extractFailures.some((f) => f.label.includes("Lite"))) {
-        liteErr.model = liteErr.model || "gemini-3.5-flash-lite";
+        liteErr = tagAiError(liteErr, { model: liteErr.model || "gemini-3.5-flash-lite" });
         extractFailures.push({ label: "Gemini 3.5 Flash Lite", reason: friendlyGeminiError(liteErr) });
       }
       const lines = extractFailures.length
         ? extractFailures.map((f) => `・${f.reason}`).join("\n")
         : "・沒有抓到結果，請換一張照片再試。";
-      const err = new Error(`辨識失敗，原因如下：\n${lines}`);
-      err.isDetailedList = true;
-      throw err;
+      throw tagAiError(new Error(`辨識失敗，原因如下：\n${lines}`), { isDetailedList: true });
     }
     const failureNote = extractFailures.length
       ? `（部分照片抓字失敗：${extractFailures.map((f) => f.reason).join("；")}）`
