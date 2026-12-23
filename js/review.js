@@ -85,9 +85,9 @@ async function speakUtterances(list) {
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
       // 最後一小段一開始唸就送續播，音樂在朗讀快結束時就接回來
-      utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
-      utter.onend = restore;
-      utter.onerror = restore;
+      utter.addEventListener("start", () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); });
+      utter.addEventListener("end", restore);
+      utter.addEventListener("error", restore);
     }
     window.speechSynthesis.speak(utter);
   });
@@ -107,8 +107,8 @@ function speakEnglish(text) {
     return;
   }
   const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = "en-US";
-  utter.rate = 0.92;
+  try { utter.lang = "en-US"; } catch (_) {}
+  try { utter.rate = 0.92; } catch (_) {}
   speakUtterances([utter]);
 }
 

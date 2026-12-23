@@ -433,13 +433,13 @@ window.VocabStore = (() => {
   function openImgDb() {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open("gsat_vocab_img_db", 1);
-      req.onupgradeneeded = () => {
+      req.addEventListener("upgradeneeded", () => {
         if (!req.result.objectStoreNames.contains("notes")) {
           req.result.createObjectStore("notes", { keyPath: "id" });
         }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      });
+      req.addEventListener("success", () => resolve(req.result));
+      req.addEventListener("error", () => reject(req.error));
     });
   }
 
@@ -449,12 +449,12 @@ window.VocabStore = (() => {
       return await new Promise((resolve) => {
         const tx = db.transaction("notes", "readonly");
         const req = tx.objectStore("notes").getAll();
-        req.onsuccess = () => {
+        req.addEventListener("success", () => {
           const rows = (req.result || []).filter((n) => n.owner === notesKey);
           rows.sort((a, b) => (b.id || 0) - (a.id || 0));
           resolve(rows);
-        };
-        req.onerror = () => resolve([]);
+        });
+        req.addEventListener("error", () => resolve([]));
       });
     } catch {
       return [];
@@ -478,8 +478,8 @@ window.VocabStore = (() => {
       await new Promise((resolve, reject) => {
         const tx = db.transaction("notes", "readwrite");
         tx.objectStore("notes").put(note);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        tx.addEventListener("complete", () => resolve());
+        tx.addEventListener("error", () => reject(tx.error));
       });
     } catch {
       // ignore
@@ -493,8 +493,8 @@ window.VocabStore = (() => {
       await new Promise((resolve) => {
         const tx = db.transaction("notes", "readwrite");
         tx.objectStore("notes").delete(Number(id));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.addEventListener("complete", () => resolve());
+        tx.addEventListener("error", () => resolve());
       });
     } catch {
       // ignore
@@ -580,7 +580,7 @@ window.VocabStore = (() => {
       const existing = cards.find((c) => normOf(c) === card.normalized_term);
       if (existing) {
         const keepId = existing.id;
-        Object.assign(existing, card, { id: keepId });
+        cards[cards.indexOf(existing)] = { ...existing, ...card, id: keepId };
         updated += 1;
       } else {
         if (!Number(card.id) || usedIds.has(Number(card.id))) {
@@ -601,8 +601,8 @@ window.VocabStore = (() => {
         const tx = db.transaction("notes", "readwrite");
         const store = tx.objectStore("notes");
         notesToPut.forEach((n) => store.put(n));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        tx.addEventListener("complete", () => resolve());
+        tx.addEventListener("error", () => reject(tx.error));
       });
     }
     setCards(cards);

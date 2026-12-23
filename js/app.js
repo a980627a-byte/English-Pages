@@ -17,6 +17,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const boundEls = new WeakSet();
 /* 動詞原形程式檢查：prompt 之外的最後防線。
    詞性是動詞（v.）卻回傳變化形時，優先用 variants 裡的原形候選，
    沒有才用規則還原；adj. 的 ed/ing 形容詞一律保留。 */
@@ -61,12 +62,16 @@ function fixVerbBaseTerm(term, pos, variants) {
 }
 
 
+let toastTimer = null;
 function showToast(msg) {
-  const el = $("toast");
-  el.textContent = msg;
-  el.classList.remove("hidden");
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => el.classList.add("hidden"), 2800);
+  try {
+    const el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { try { el.classList.add("hidden"); } catch (_) {} }, 2800);
+  } catch (_) {}
 }
 
 /* Estimated AI progress: Gemini gives no real progress, so advance by
@@ -128,6 +133,7 @@ async function runBatchesLimited(batches, worker, opts = {}) {
   await Promise.all(Array.from({ length: Math.min(concurrency, batches.length) }, runner));
   return results;
 }
+const aiProgressState = new WeakMap();
 function startAiProgress(id, estSec, stages) {
   const el = $(id);
   if (!el) return { done() {}, fail() {}, phase() {}, note() {} };
@@ -142,13 +148,13 @@ function startAiProgress(id, estSec, stages) {
   }
   cancelBtn.classList.remove("hidden");
   cancelBtn.disabled = false;
-  cancelBtn.onclick = () => {
+  cancelBtn.addEventListener("click", () => {
     cancelBtn.disabled = true;
-    if (activeAiController) activeAiController.abort();
-  };
+    try { if (activeAiController) activeAiController.abort(); } catch (_) {}
+  });
   const fill = el.querySelector(".ai-progress-bar i");
   const label = el.querySelector(".ai-progress-label");
-  clearInterval(el._aiTimer);
+  clearInterval(aiProgressState.get(el)?.timer);
   let noteText = "";
   const t0 = Date.now();
   el.classList.remove("hidden");
@@ -160,35 +166,35 @@ function startAiProgress(id, estSec, stages) {
     for (const [at, text] of stages) if (elapsed / estSec >= at) stage = text;
     if (label) label.textContent = `${noteText || stage + "…"} 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）${elapsed>=25?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
   };
-  el._aiTick = tick;
+  aiProgressState.set(el, { tick, timer: null });
   tick();
-  el._aiTimer = setInterval(tick, 200);
+  aiProgressState.set(el, { tick, timer: setInterval(tick, 200) });
   return {
-    note(text) { noteText = text || ""; if (el._aiTick) el._aiTick(); },
+    note(text) { noteText = text || ""; try { aiProgressState.get(el)?.tick?.(); } catch (_) {} },
     phase(text, est2) {
       noteText = "";
       const t1 = Date.now();
-      clearInterval(el._aiTimer);
+      clearInterval(aiProgressState.get(el)?.timer);
       const tick2 = () => {
         const e1 = (t1 - t0) / 1000, e2 = (Date.now() - t1) / 1000;
         const pct = Math.min(90, 45 + Math.floor((e2 / (est2 || 15)) * 45));
         if (fill) fill.style.width = pct + "%";
         if (label) label.textContent = `${noteText || text + "…"} 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）${e1+e2>=25?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
       };
-      el._aiTick = tick2;
+      aiProgressState.set(el, { tick: tick2, timer: null });
       tick2();
-      el._aiTimer = setInterval(tick2, 200);
+      aiProgressState.set(el, { tick: tick2, timer: setInterval(tick2, 200) });
     },
     done() {
       cancelBtn.classList.add("hidden");
-      clearInterval(el._aiTimer);
+      clearInterval(aiProgressState.get(el)?.timer);
       if (fill) fill.style.width = "100%";
       if (label) label.textContent = "完成（100%）";
       setTimeout(() => el.classList.add("hidden"), 600);
     },
     fail() {
       cancelBtn.classList.add("hidden");
-      clearInterval(el._aiTimer);
+      clearInterval(aiProgressState.get(el)?.timer);
       el.classList.add("hidden");
     },
   };
@@ -249,9 +255,9 @@ async function speakUtterances(list) {
   list.forEach((utter, idx) => {
     if (idx === list.length - 1) {
       // 最後一小段一開始唸就送續播，音樂在朗讀快結束時就接回來
-      utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
-      utter.onend = restore;
-      utter.onerror = restore;
+      utter.addEventListener("start", () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); });
+      utter.addEventListener("end", restore);
+      utter.addEventListener("error", restore);
     }
     window.speechSynthesis.speak(utter);
   });
@@ -273,8 +279,8 @@ function speakEnglish(text) {
   const clean = text.replace(/\.\.\./g, " ").replace(/_____/g, "blank").trim();
   if (!clean) return;
   const utter = new SpeechSynthesisUtterance(clean);
-  utter.lang = "en-US";
-  utter.rate = 0.92;
+  try { utter.lang = "en-US"; } catch (_) {}
+  try { utter.rate = 0.92; } catch (_) {}
   speakUtterances([utter]);
 }
 
@@ -306,7 +312,8 @@ function lookupCeecLevel(term) {
   for (const c of cands) if (c && CEEC_MAP.has(c)) return CEEC_MAP.get(c);
   return null;
 }
-function applyCeecLevel(item) {
+function applyCeecLevel(inputItem) {
+  const item = { ...(inputItem || {}) };
   if (item.ceec_level_source === "manual") return item;
   const termText = String(item.term || "").trim();
   if (item.ceec_level === "常用片語" || /\s/.test(termText)) {
@@ -367,9 +374,9 @@ function updateStatsUI(stats) {
 async function compressImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.addEventListener("load", () => {
       const img = new Image();
-      img.onload = () => {
+      img.addEventListener("load", () => {
         const maxSide = 1600;
         let { width, height } = img;
         if (Math.max(width, height) > maxSide) {
@@ -390,11 +397,11 @@ async function compressImage(file) {
           "image/jpeg",
           0.85
         );
-      };
-      img.onerror = reject;
+      });
+      img.addEventListener("error", reject);
       img.src = reader.result;
-    };
-    reader.onerror = reject;
+    });
+    reader.addEventListener("error", reject);
     reader.readAsDataURL(file);
   });
 }
@@ -635,8 +642,8 @@ window.updatePosPhonetic = (idx, val) => {
 async function cropImageSections(dataUrl) {
   const img = await new Promise((resolve, reject) => {
     const im = new Image();
-    im.onload = () => resolve(im);
-    im.onerror = reject;
+    im.addEventListener("load", () => resolve(im));
+    im.addEventListener("error", reject);
     im.src = dataUrl;
   });
   const W = img.naturalWidth || img.width;
@@ -652,7 +659,7 @@ async function cropImageSections(dataUrl) {
     canvas.width = Math.round(W * scale);
     canvas.height = Math.round(sh * scale);
     const ctx = canvas.getContext("2d");
-    ctx.filter = "contrast(1.25) saturate(1.7) brightness(1.02)";
+    try { ctx.filter = "contrast(1.25) saturate(1.7) brightness(1.02)"; } catch (_) {}
     ctx.drawImage(img, 0, sy, W, sh, 0, 0, canvas.width, canvas.height);
     sections.push(canvas.toDataURL("image/jpeg", 0.92).split(",")[1] || "");
   }
@@ -716,6 +723,7 @@ function tagAiError(err, props) {
      寫自訂欄位會丟 readonly 蓋掉真正原因。一律包一層普通 Error，
      複製原訊息與已知欄位，再套 props。 */
   const e = new Error(err?.message || String(err || "AI 處理失敗"));
+  try { if (err?.stack) Object.defineProperty(e, "stack", { value: String(err.stack), writable: true, configurable: true }); } catch (_) {}
   const copy = (k, v) => {
     if (v === undefined || k === "message" || k === "name" || k === "stack") return;
     try { Object.defineProperty(e, k, { value: v, writable: true, configurable: true, enumerable: true }); }
@@ -745,14 +753,14 @@ function loadModelUsage(apiKey) {
   try { data = JSON.parse(localStorage.getItem("gsat_model_usage") || "null"); } catch (e) { data = null; }
   const today = pacificDateKey();
   const fp = apiKey ? keyFingerprint(apiKey) : (data?.keyFp || "");
-  if (!data || data.date !== today || (apiKey && data.keyFp && data.keyFp !== fp)) {
+  if (!data || typeof data !== "object" || Array.isArray(data) || data.date !== today || (apiKey && data.keyFp && data.keyFp !== fp)) {
     data = { date: today, keyFp: fp, counts: {} };
-  }
+  } else data = { ...data };
   if (apiKey && !data.keyFp) data.keyFp = fp;
   const plain = (v) => (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
-  data.counts = plain(data.counts);
-  data.sentCounts = plain(data.sentCounts);
-  data.exhausted = plain(data.exhausted);
+  data.counts = { ...plain(data.counts) };
+  data.sentCounts = { ...plain(data.sentCounts) };
+  data.exhausted = { ...plain(data.exhausted) };
   return data;
 }
 function saveModelUsage(data) {
@@ -917,12 +925,12 @@ async function fetchGemini(url, options, timeoutMs, modelName) {
   const ctrl = new AbortController();
   const external = activeAiController?.signal;
   let timedOut = false;
-  const onAbort = () => ctrl.abort();
+  const onAbort = () => { try { ctrl.abort(); } catch (_) {} };
   if (external) {
     if (external.aborted) throw aiCancelError(modelName);
-    external.addEventListener("abort", onAbort, { once: true });
+    try { external.addEventListener("abort", onAbort, { once: true }); } catch (_) {}
   }
-  const timer = timeoutMs ? setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs) : null;
+  const timer = timeoutMs ? setTimeout(() => { timedOut = true; try { ctrl.abort(); } catch (_) {} }, timeoutMs) : null;
   try {
     return await fetch(url, { ...options, signal: ctrl.signal });
   } catch (e) {
@@ -931,7 +939,7 @@ async function fetchGemini(url, options, timeoutMs, modelName) {
     throw tagAiError(e, { model: modelName });
   } finally {
     clearTimeout(timer);
-    if (external) external.removeEventListener("abort", onAbort);
+    try { if (external) external.removeEventListener("abort", onAbort); } catch (_) {}
   }
 }
 function noteGeminiResponse(modelName, apiKey, res, body) {
@@ -991,19 +999,24 @@ function emptyResponseError(body, modelName) {
 }
 const DEBUG_LOG_KEY = "gsat_debug_log_v1";
 function loadDebugLog() { try { const a = JSON.parse(localStorage.getItem(DEBUG_LOG_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (_) { return []; } }
+function stackLines(err) {
+  try { return String(err?.stack || "").split("\n").slice(0, 6).join(" | ").slice(0, 600); } catch (_) { return ""; }
+}
 function addDebugLog(entry) {
   try {
     const a = loadDebugLog();
-    a.unshift({ time: new Date().toLocaleString("zh-TW", { hour12: false }), ...entry });
+    const clean = { ...(entry || {}) };
+    if (clean.stack) clean.stack = String(clean.stack).slice(0, 600);
+    a.unshift({ time: new Date().toLocaleString("zh-TW", { hour12: false }), ...clean });
     localStorage.setItem(DEBUG_LOG_KEY, JSON.stringify(a.slice(0, 10)));
   } catch (_) {}
-  renderDebugLog();
+  try { renderDebugLog(); } catch (_) {}
 }
 function debugLogText() {
   const a = loadDebugLog();
-  return a.length ? a.map((e) => `${e.time}｜${modelLabel(e.model)}｜狀態 ${e.status ?? "-"}｜${e.ms ?? "-"}ms${e.error ? "｜" + String(e.error).slice(0, 150) : ""}`).join("\n") : "還沒有請求紀錄";
+  return a.length ? a.map((e) => `${e.time}｜${modelLabel(e.model)}｜狀態 ${e.status ?? "-"}｜${e.ms ?? "-"}ms${e.error ? "｜" + String(e.error).slice(0, 150) : ""}${e.stack ? "\n  stack: " + String(e.stack).slice(0, 600) : ""}`).join("\n") : "還沒有請求紀錄";
 }
-function renderDebugLog() { const el = $("debugLog"); if (el) el.textContent = debugLogText(); }
+function renderDebugLog() { try { const el = $("debugLog"); if (el) el.textContent = debugLogText(); } catch (_) {} }
 async function checkKeyAndModels() {
   const out = $("keyCheckResult");
   const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
@@ -1021,7 +1034,7 @@ async function checkKeyAndModels() {
   } catch (e) {
     const err = tagAiError(e, {});
     if (out) out.textContent = "檢查失敗：" + friendlyGeminiError(err);
-    addDebugLog({ model: "gemini-3.5-flash-lite", status: err.status || "-", ms: Date.now() - t0, error: err.message });
+    addDebugLog({ model: "gemini-3.5-flash-lite", status: err.status || "-", ms: Date.now() - t0, error: err.message, stack: stackLines(err) });
   }
 }
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
@@ -1054,7 +1067,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       addDebugLog({ model: modelName, status: gRes.status, ms: Date.now() - reqT0, error: gRes.ok ? "" : (body.error?.message || "") });
     } catch (e) {
       e = tagAiError(e, { model: modelName });
-      addDebugLog({ model: modelName, status: e.status || "-", ms: Date.now() - reqT0, error: e.message });
+      addDebugLog({ model: modelName, status: e.status || "-", ms: Date.now() - reqT0, error: e.message, stack: stackLines(e) });
       lastErr = e;
       break;
     }
@@ -1307,11 +1320,11 @@ function showQuickSwitchBar(err, failedModelId) {
     b.type = "button";
     b.className = "btn btn-outline btn-sm";
     b.textContent = `改用 ${MODEL_INFO[id].label} 再試`;
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       document.querySelector(`.model-choice[data-model="${id}"]`)?.click();
       bar.classList.add("hidden"); bar.style.display = "none";
       runExtraction();
-    };
+    });
     bar.appendChild(b);
   });
   bar.classList.remove("hidden");
@@ -1345,8 +1358,8 @@ async function runExtraction() {
     for (const rawBlob of rawBlobs) {
       const dataUrl = await new Promise((resolve) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result || "");
-        reader.onerror = () => resolve("");
+        reader.addEventListener("load", () => resolve(reader.result || ""));
+        reader.addEventListener("error", () => resolve(""));
         reader.readAsDataURL(rawBlob);
       });
       state.currentImageDataUrls.push(dataUrl);
@@ -1713,16 +1726,16 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     progress.done();
     showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字，抓字已完成，請按補生成，不要重按開始辨識` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
-    progress.fail();
+    try { progress.fail(); } catch (_) {}
     err = tagAiError(err, { model: err?.model || state.extractModel });
+    addDebugLog({ model: err.model || state.extractModel, status: err.status || "-", ms: "-", error: err.message, stack: stackLines(err) });
     const reason = friendlyGeminiError(err);
-    const summaryEl = $("extractSummary");
-    if (summaryEl) summaryEl.textContent = reason;
-    showQuickSwitchBar(err, err?.model || state.extractModel);
+    try { const summaryEl = $("extractSummary"); if (summaryEl) summaryEl.textContent = reason; } catch (_) {}
+    try { showQuickSwitchBar(err, err?.model || state.extractModel); } catch (_) {}
     showToast("辨識失敗，原因寫在右邊「確認單字」區");
   } finally {
-    btn.textContent = "開始辨識單字與考點";
-    endAiOperation();
+    try { btn.textContent = "開始辨識單字與考點"; } catch (_) {}
+    try { endAiOperation(); } catch (_) {}
   }
 }
 
@@ -1975,7 +1988,7 @@ function normalizeConfusableExamples(raw, knownTerms) {
 }
 
 function mergeBackfill(card, gen) {
-  const patch = {};
+  let patch = {};
   const needs = backfillNeeds(card);
   let checkedTermBase = false;
   let checkedReason = "";
@@ -2008,7 +2021,7 @@ function mergeBackfill(card, gen) {
   if (needs.includes("split_sentence")) {
     /* 拆分只用程式本機解析，不用 AI 回傳的原文／例句 */
     const local = localSplitPatch(card);
-    if (local) Object.assign(patch, local);
+    if (local) patch = { ...patch, ...local };
   }
   if (needs.includes("example_translation") && String(gen.example_translation || "").trim()) {
     const tr = String(gen.example_translation).trim().replace(/^[（(]|[）)]$/g, "");
@@ -2574,8 +2587,8 @@ function maybeShowSilentReminder() {
   localStorage.setItem("gsat_silent_reminder_shown", "1");
   modal.classList.remove("hidden");
   const ok = $("silentReminderOk");
-  if (ok && !ok.dataset.bound) {
-    ok.dataset.bound = "1";
+  if (ok && !boundEls.has(ok)) {
+    boundEls.add(ok);
     ok.addEventListener("click", () => modal.classList.add("hidden"));
   }
 }
@@ -2583,8 +2596,8 @@ function maybeShowSilentReminder() {
 function initApiKeyGuide() {
   const keyInput = $("staticApiKeyInput");
   const guide = $("apiKeyGuide");
-  if (!guide || guide.dataset.bound) return;
-  guide.dataset.bound = "1";
+  if (!guide || boundEls.has(guide)) return;
+  boundEls.add(guide);
   // 已有 Key 的舊使用者不跳靜音提醒，只給第一次存 Key 的人
   if ((localStorage.getItem("gsat_gemini_api_key") || "").trim() && !localStorage.getItem("gsat_silent_reminder_shown")) {
     localStorage.setItem("gsat_silent_reminder_shown", "1");
@@ -2616,8 +2629,8 @@ initApiKeyGuide();
    舊使用者（有卡片或 Key）不跳介紹，只記為已看過。新使用者自動跳一次；首頁「使用介紹」按鈕所有人都能隨時打開。 */
 function initFirstIntro() {
   const modal = $("firstIntro");
-  if (!modal || modal.dataset.bound) return;
-  modal.dataset.bound = "1";
+  if (!modal || boundEls.has(modal)) return;
+  boundEls.add(modal);
   const okBtn = $("firstIntroOk");
   let manualOpen = false;
   const openIntro = (manual = false) => {
@@ -2875,8 +2888,8 @@ const CHANGELOG = [
 function initUpdateReminder() {
   const modal = $("updateReminder");
   const body = $("updateReminderBody");
-  if (!modal || !body || modal.dataset.bound) return;
-  modal.dataset.bound = "1";
+  if (!modal || !body || boundEls.has(modal)) return;
+  boundEls.add(modal);
   const latest = CHANGELOG.reduce((m, e) => Math.max(m, e.version), 0);
   if (!latest) return;
   const rawSeen = localStorage.getItem("gsat_seen_update_version");

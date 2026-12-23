@@ -33,8 +33,8 @@ async function speakEnglish(text) {
   duckMusic(true);
   if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = "en-US";
-  utter.rate = 0.92;
+  try { utter.lang = "en-US"; } catch (_) {}
+  try { utter.rate = 0.92; } catch (_) {}
   let restored = false;
   const restore = () => {
     if (restored || token !== speakToken) return;
@@ -42,9 +42,9 @@ async function speakEnglish(text) {
     duckMusic(false);
     if (window.SpotifyResume) SpotifyResume.afterSpeech();
   };
-  utter.onstart = () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); };
-  utter.onend = restore;
-  utter.onerror = restore;
+  utter.addEventListener("start", () => { if (window.SpotifyResume) SpotifyResume.resumeEarly(); });
+  utter.addEventListener("end", restore);
+  utter.addEventListener("error", restore);
   window.speechSynthesis.speak(utter);
   const startedAt = Date.now();
   const watchdog = setInterval(() => {
