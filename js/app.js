@@ -678,20 +678,21 @@ const modelLabel = (id) => MODEL_INFO[id]?.label || id || "AI";
    「Attempted to assign to readonly property」蓋掉真正原因。
    標記失敗就包一層普通 Error，保留原訊息與欄位。 */
 function tagAiError(err, props) {
-  try {
-    for (const [k, v] of Object.entries(props || {})) err[k] = v;
-    /* 非嚴格模式下賦值失敗可能不丟錯，檢查有沒有真的寫進去 */
-    for (const [k, v] of Object.entries(props || {})) if (err[k] !== v) throw new Error("readonly");
-    return err;
-  } catch (_) {
-    const e = new Error(err?.message || String(err || "AI 處理失敗"));
-    for (const k of ["status", "code", "details", "finishReason", "blockReason", "isCancelled", "isTimeout", "isBadJson", "isEmptyResponse", "isDetailedList", "model"]) {
-      try { if (err?.[k] !== undefined) e[k] = err[k]; } catch (_) {}
-    }
-    try { Object.assign(e, props || {}); } catch (_) {}
-    try { e.cause = err; } catch (_) {}
-    return e;
+  /* 永遠不寫原錯誤物件：Safari 原生錯誤（DOMException、AbortError 等）
+     寫自訂欄位會丟 readonly 蓋掉真正原因。一律包一層普通 Error，
+     複製原訊息與已知欄位，再套 props。 */
+  const e = new Error(err?.message || String(err || "AI 處理失敗"));
+  const copy = (k, v) => {
+    if (v === undefined || k === "message" || k === "name" || k === "stack") return;
+    try { Object.defineProperty(e, k, { value: v, writable: true, configurable: true, enumerable: true }); }
+    catch (_) { try { e[k] = v; } catch (_) {} }
+  };
+  for (const k of ["status", "code", "details", "finishReason", "blockReason", "isCancelled", "isTimeout", "isBadJson", "isEmptyResponse", "isDetailedList", "model", "cause"]) {
+    try { copy(k, err?.[k]); } catch (_) {}
   }
+  for (const [k, v] of Object.entries(props || {})) copy(k, v);
+  if (e.cause === undefined && err && err !== e) copy("cause", err);
+  return e;
 }
 /* Google 免費額度以太平洋時間午夜重置，計數日期跟著太平洋走 */
 function pacificDateKey() {
@@ -806,6 +807,7 @@ function friendlyGeminiError(err) {
   if (err?.finishReason === "MAX_TOKENS") return `${who}AI 回傳太長被截斷。下一步：照片分開一張一張辨識，或再試一次。`;
   if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION" || err?.finishReason === "BLOCKLIST" || err?.finishReason === "PROHIBITED_CONTENT") return `${who}AI 沒有回傳內容（被安全機制擋下，原因代碼 ${err.finishReason}）。下一步：換一張照片再試。`;
   if (err?.isEmptyResponse) return `${who}AI 回傳是空的（${err.finishReason ? `結束原因 ${err.finishReason}` : "沒有內容"}${err.blockReason ? `，擋下原因 ${err.blockReason}` : ""}）。下一步：再試一次，或改選其他模型。`;
+  if (/Attempted to assign to readonly property/i.test(msg)) return `${who}程式在 Safari 遇到唯讀欄位錯誤，已攔下。下一步：下拉更新到最新版再試一次；一直失敗請截圖回報。`;
   if (/[\u4e00-\u9fff]/.test(msg)) return who && !msg.startsWith(who) ? who + msg : msg;
   return `${who}AI 處理失敗${err?.status ? `（錯誤碼 ${err.status}）` : ""}：${msg.slice(0, 160) || "Google 沒有回傳內容"}。下一步：再試一次，或改選其他模型。`;
 }
@@ -1634,6 +1636,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字，有沒生成到的，請按補生成` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
+    err = tagAiError(err, { model: err?.model || state.extractModel });
     const reason = friendlyGeminiError(err);
     const summaryEl = $("extractSummary");
     if (summaryEl) summaryEl.textContent = reason;
@@ -1753,7 +1756,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     showToast(`已生成 ${items.length} 張單字卡，請核對後存入`);
   } catch (err) {
     progress.fail();
-    showToast("生成錯誤：" + friendlyGeminiError(err));
+    showToast("生成錯誤：" + friendlyGeminiError(tagAiError(err, { model: err?.model || "gemini-3.5-flash-lite" })));
   } finally {
     btn.textContent = "加入";
     endAiOperation();
@@ -2146,6 +2149,7 @@ async function runBackfill() {
     loadLibrary();
   } catch (err) {
     progress.fail();
+    err = tagAiError(err, { model: err?.model || "gemini-3.5-flash-lite" });
     if (status) status.textContent = "補齊失敗：" + friendlyGeminiError(err);
     showToast("補齊失敗：" + friendlyGeminiError(err));
   } finally {
