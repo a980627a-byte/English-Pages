@@ -2975,7 +2975,7 @@ const CHANGELOG = [
     version: 25,
     feature: true,
     date: "2026-12-23",
-    time: "21:30",
+    time: "21:29",
     summary: "塞車會等一下重試，兩張照片合併辨識。",
     items: [
       "Google 塞車很快失敗時，會等 3 秒自動重試 1 次；等太久才失敗就不重試，不讓你乾等。",
