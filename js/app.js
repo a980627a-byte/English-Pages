@@ -799,7 +799,7 @@ async function fetchGemini(url, options, timeoutMs, modelName) {
     if (external.aborted) throw aiCancelError(modelName);
     external.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  const timer = timeoutMs ? setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs) : null;
   try {
     return await fetch(url, { ...options, signal: ctrl.signal });
   } catch (e) {
@@ -825,7 +825,8 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
   let useSchema = !!schema;
   let useThinking = !!opts.thinkingLevel;
   let lastErr = null;
-  const timeoutMs = opts.timeoutMs || ((opts.schema === "card" || opts.schema === "backfill") ? 45000 : 60000);
+  /* 抓字不設總時間上限：等模型回來、回失敗或使用者取消；生成/補齊維持 45 秒，核對維持呼叫端指定的 30 秒 */
+  const timeoutMs = opts.timeoutMs || ((opts.schema === "card" || opts.schema === "backfill") ? 45000 : 0);
   for (let attempt = 0; attempt < 4; attempt++) {
     let gRes, body;
     try {
