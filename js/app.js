@@ -2560,7 +2560,7 @@ const CHANGELOG = [
     version: 22,
     feature: true,
     date: "2026-12-23",
-    time: "17:56",
+    time: "17:57",
     summary: "原文只抓文章句，正確答案會填回題幹。",
     items: [
       "拍照辨識的原文只抓文章或題幹的句子；正確答案是選項時，會填回題幹空格那一句。",
