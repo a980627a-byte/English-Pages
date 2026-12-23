@@ -1179,11 +1179,12 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       }
       /* 伺服器繁忙但很快回來（<15 秒）才等 3 秒重試 1 次；等太久就直接失敗，不讓人乾等。
          429 每日額度、Key 錯誤、403、404 不重試（isBusyHttp 已排除）。核對傳 maxBusyRetries: 0。 */
-      if (isBusyHttp(gRes.status, body) && Date.now() - reqT0 < 15000
+      if (isBusyHttp(gRes.status, body) && (opts.busyRetryAnyDuration || Date.now() - reqT0 < 15000)
         && busyRetries < (opts.maxBusyRetries ?? 1)) {
         busyRetries++;
-        opts.onStatus?.("伺服器繁忙，3 秒後重試 1 次…");
-        await sleepWithAbort(3000, modelName);
+        const busyWaitMs = opts.busyRetryWaitMs ?? 3000;
+        opts.onStatus?.(`伺服器繁忙，${busyWaitMs / 1000} 秒後重試 1 次…`);
+        await sleepWithAbort(busyWaitMs, modelName);
         opts.onStatus?.("");
         continue;
       }
@@ -1446,8 +1447,8 @@ function ensureSupplementCtx() {
   return true;
 }
 
-/* 使用者按「補生成」才補一輪：缺的卡每批 5 張、逐批生成，只補缺欄位；
-   補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
+/* 使用者按「補生成」才補一輪：缺的卡一次全部送、非串流生成，只補缺欄位；
+   503 等 10 秒重試 1 次。補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
 async function runSupplementGeneration() {
   if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
   if (!state.supplementCtx) ensureSupplementCtx();
@@ -1462,19 +1463,22 @@ async function runSupplementGeneration() {
   beginAiOperation();
   const progress = startAiProgress("extractProgress", 15, [[0, "補生成中"]]);
   progress.phase(`補生成 ${missing.length} 張卡片中`, 15);
-  let err = null, reason = "";
+  let reason = "";
   const inputs = ctx.supplementInput(missing);
-  const batches = [];
-  for (let i = 0; i < inputs.length; i += 5) batches.push(inputs.slice(i, i + 5));
-  const results = await runBatchesLimited(batches, (batch) =>
-    callGeminiJsonStream(apiKey, [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ctx.fillOne,
-      { onStatus: (t) => progress.note(t) }),
-    { concurrency: 1, intervalMs: 1500, retryPerMinuteOnce: true, modelName: "gemini-3.5-flash-lite",
-      onStatus: (t) => progress.note(t) });
-  for (const r of results) {
-    if (r.status === "rejected") { err = r.reason; reason = friendlyGeminiError(r.reason); }
-    else if (r.value.finishReason === "MAX_TOKENS") reason = reason || "AI 回傳太長被截斷";
-    else if (r.value.skipped) reason = reason || `有 ${r.value.skipped} 張回傳格式壞掉或對不上單字`;
+  try {
+    const data = await callGeminiJson(apiKey,
+      [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(inputs) }],
+      "gemini-3.5-flash-lite",
+      { schema: "card", busyRetryWaitMs: 10000, busyRetryAnyDuration: true, maxBusyRetries: 1,
+        onStatus: (t) => progress.note(t) });
+    const items = Array.isArray(data?.items) ? data.items : [];
+    let skipped = 0;
+    for (const item of items) {
+      if (!item?.term || ctx.fillOne(item) === false) skipped++;
+    }
+    if (skipped) reason = `有 ${skipped} 張回傳格式壞掉或對不上單字`;
+  } catch (e) {
+    reason = friendlyGeminiError(e);
   }
   const still = ctx.missingTerms();
   if (still.length) {
