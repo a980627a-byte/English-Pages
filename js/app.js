@@ -72,9 +72,41 @@ function showToast(msg) {
 /* Estimated AI progress: Gemini gives no real progress, so advance by
    elapsed time toward 90%, hold there, jump to 100% on success. */
 let activeAiController = null;
+let aiBusy = false;
+const AI_LOCK_BTN_IDS = ["extractBtn", "manualWordAddBtn", "homeWordAddBtn", "backfillBtn", "supplementBtn"];
+function setAiBusy(busy) {
+  aiBusy = busy;
+  for (const id of AI_LOCK_BTN_IDS) {
+    const b = $(id);
+    if (!b) continue;
+    if (busy) b.disabled = true;
+    else if (id === "extractBtn") b.disabled = !state.selectedBlob;
+    else if (id === "supplementBtn") b.disabled = $("supplementBar")?.classList.contains("hidden");
+    else b.disabled = false;
+  }
+}
 function beginAiOperation() {
   activeAiController = new AbortController();
+  setAiBusy(true);
   return activeAiController.signal;
+}
+function endAiOperation() { setAiBusy(false); }
+/* 生成批次限制：最多 2 批同時，批與批間隔送，不撞每分鐘上限 */
+async function runBatchesLimited(batches, worker) {
+  const results = new Array(batches.length);
+  let next = 0, lastStart = 0;
+  const runner = async () => {
+    while (next < batches.length) {
+      const i = next++;
+      const wait = Math.max(0, lastStart + 800 - Date.now());
+      if (wait) await sleepMs(wait);
+      lastStart = Date.now();
+      try { results[i] = { status: "fulfilled", value: await worker(batches[i], i) }; }
+      catch (e) { results[i] = { status: "rejected", reason: e }; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, batches.length) }, runner));
+  return results;
 }
 function startAiProgress(id, estSec, stages) {
   const el = $(id);
@@ -366,7 +398,7 @@ async function handleImagesSelected(files) {
     $("imageMeta").textContent = list.length > 1
       ? `已選 2 張圖片（同一大題兩頁，合併辨識）：${state.selectedFileName}`
       : `${state.selectedFileName}（${compressedList[0].width}×${compressedList[0].height}，${Math.round(compressedList[0].blob.size / 1024)} KB）`;
-    $("extractBtn").disabled = false;
+    $("extractBtn").disabled = aiBusy;
   } catch (err) {
     showToast("讀取圖片失敗：" + err.message);
   }
@@ -600,7 +632,7 @@ const GEMINI_SCHEMAS = {
       study_strategy: geminiStringSchema, secondary_meaning: geminiStringSchema, polysemy: geminiStringSchema,
       word_family: geminiStringSchema, confusable_words: geminiStringSchema, collocations: geminiStringSchema,
       is_essay_vocab: { type: "BOOLEAN" }, essay_template: geminiStringSchema,
-    }, ["term"]) },
+    }, ["term", "pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"]) },
   }, ["items"]),
   backfill: geminiObjectSchema({
     items: { type: "ARRAY", items: geminiObjectSchema({
@@ -649,6 +681,13 @@ function saveModelUsage(data) {
   try { localStorage.setItem("gsat_model_usage", JSON.stringify(data)); } catch (e) { /* 存不了就只顯示 */ }
   renderModelUsage();
 }
+function countSentRequest(modelId, apiKey) {
+  if (!MODEL_INFO[modelId]) return;
+  const data = loadModelUsage(apiKey);
+  data.sentCounts = data.sentCounts || {};
+  data.sentCounts[modelId] = (data.sentCounts[modelId] || 0) + 1;
+  saveModelUsage(data);
+}
 function countModelRequest(modelId, apiKey) {
   if (!MODEL_INFO[modelId]) return;
   const data = loadModelUsage(apiKey);
@@ -663,19 +702,22 @@ function markModelExhausted(modelId, apiKey) {
   data.exhausted[modelId] = true;
   saveModelUsage(data);
 }
-const isDailyQuotaErr = (err) => err?.status === 429 && !(/PerMinute|per minute|RATE_LIMIT/i.test(String(err?.message||"")+" "+String(err?.details||"")) && !/PerDay|per day/i.test(String(err?.message||"")+" "+String(err?.details||"")));
+const quotaErrText = (err) => String(err?.message || "") + " " + String(err?.details || "") + " " + String(err?.code || "");
+const isDailyQuotaErr = (err) => err?.status === 429 && /PerDay|per day|daily/i.test(quotaErrText(err));
+const isPerMinuteQuotaErr = (err) => err?.status === 429 && /PerMinute|per minute/i.test(quotaErrText(err)) && !isDailyQuotaErr(err);
 function renderModelUsage() {
   const el = $("modelUsage");
   if (!el) return;
   const data = loadModelUsage("");
   const lines = Object.entries(MODEL_INFO).map(([id, info]) => {
     const used = data.counts[id] || 0;
-    const left = Math.max(0, info.dailyLimit - used);
+    const sent = data.sentCounts?.[id] || 0;
+    const left = Math.max(0, info.dailyLimit - Math.max(used, sent));
     const warn = data.exhausted?.[id] ? "（今天額度已用完）" : (left <= 0 ? "（今天額度可能用完了）" : "");
-    return `${info.label}（${info.strength}）：今天已用 ${used}／${info.dailyLimit} 次，剩約 ${left} 次${warn}`;
+    return `${info.label}（${info.strength}）：今天已送出 ${sent} 次（成功 ${used} 次）／上限 ${info.dailyLimit} 次，剩約 ${left} 次${warn}`;
   });
   el.innerHTML = lines.join("<br>")
-    + "<br>次數是這支手機自己算的估算（成功才扣次數，伺服器忙、網路失敗、Key 錯誤不扣；抓字、生成、核對、補齊都算），換 Key 或在別的地方用過同一把 Key，實際額度可能不同。額度每天太平洋時間午夜重置（台灣下午 3–4 點）。";
+    + "<br>次數是這支手機自己算的估算：已送出包含失敗的請求，成功是 Google 有回結果的次數；抓字、生成、核對、補齊都算。換 Key 或在別的地方用過同一把 Key，實際額度可能不同。額度每天太平洋時間午夜重置（台灣下午 3–4 點）。";
 }
 const isFatalKeyErr = (err) => /API key not valid|API_KEY_INVALID|invalid api key|API key expired/i.test(String(err?.message || "") + " " + String(err?.code || ""));
 function friendlyGeminiError(err) {
@@ -692,10 +734,13 @@ function friendlyGeminiError(err) {
     return `${who}API Key 不正確或已失效，換模型也沒用，所以沒有繼續浪費額度。下一步：檢查上方 Key 有沒有多空格、少字，或按「換成我自己的 Key」重新領一把貼上。`;
   }
   if (err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(detail)) {
-    if (/PerMinute|per minute|RATE_LIMIT/i.test(detail) && !/PerDay|per day/i.test(detail)) {
+    if (isPerMinuteQuotaErr(err)) {
       return `${who}請求太頻繁（每分鐘上限），不是今天額度用完。下一步：等 1 分鐘再試，或改選其他模型。`;
     }
-    return `${who}今天的免費額度用完了（或請求太頻繁）。下一步：改選其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。`;
+    if (isDailyQuotaErr(err)) {
+      return `${who}今天的免費額度用完了。下一步：改選其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。`;
+    }
+    return `${who}請求被 Google 擋下（額度或太頻繁，Google 沒寫明是哪一種：${msg.slice(0, 120)}）。下一步：等 1 分鐘再試，或改選其他模型。`;
   }
   if (err?.status === 404 || /not found|NOT_FOUND|not supported|is not available/i.test(detail)) {
     return `${who}這個模型對你的 API Key／專案沒有開通或已下架。下一步：改選其他模型；想用這個模型，要到 Google AI Studio 確認專案有開通。`;
@@ -713,9 +758,10 @@ function friendlyGeminiError(err) {
     return `${who}網路連線失敗，請求沒有送到 Google（這次不算額度）。下一步：檢查網路後再試。`;
   }
   if (err?.finishReason === "MAX_TOKENS") return `${who}AI 回傳太長被截斷。下一步：照片分開一張一張辨識，或再試一次。`;
-  if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION") return `${who}AI 沒有回傳內容（被安全機制擋下）。下一步：換一張照片再試。`;
+  if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION" || err?.finishReason === "BLOCKLIST" || err?.finishReason === "PROHIBITED_CONTENT") return `${who}AI 沒有回傳內容（被安全機制擋下，原因代碼 ${err.finishReason}）。下一步：換一張照片再試。`;
+  if (err?.isEmptyResponse) return `${who}AI 回傳是空的（${err.finishReason ? `結束原因 ${err.finishReason}` : "沒有內容"}${err.blockReason ? `，擋下原因 ${err.blockReason}` : ""}）。下一步：再試一次，或改選其他模型。`;
   if (/[\u4e00-\u9fff]/.test(msg)) return who && !msg.startsWith(who) ? who + msg : msg;
-  return `${who}AI 處理失敗（Google 沒有給明確原因${err?.status ? `，錯誤碼 ${err.status}` : ""}）。下一步：再試一次，或改選其他模型。`;
+  return `${who}AI 處理失敗${err?.status ? `（錯誤碼 ${err.status}）` : ""}：${msg.slice(0, 160) || "Google 沒有回傳內容"}。下一步：再試一次，或改選其他模型。`;
 }
 
 /* 從可能壞掉的文字裡救回完整的 item 物件，救到幾張算幾張 */
@@ -820,6 +866,15 @@ function noteGeminiResponse(modelName, apiKey, res, body) {
   /* 500/503、Key 錯誤、權限、模型沒開通、格式設定被拒：不扣次數 */
 }
 
+const isConfig400 = (body) => /thinking|schema|responseMimeType|responseSchema|generationConfig/i.test(String(body?.error?.message || "") + " " + JSON.stringify(body?.error?.details || ""));
+function emptyResponseError(body, modelName) {
+  const e = new Error("AI 回傳是空的");
+  e.isEmptyResponse = true;
+  e.finishReason = body?.candidates?.[0]?.finishReason || "";
+  e.blockReason = body?.promptFeedback?.blockReason || "";
+  e.model = modelName;
+  return e;
+}
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
   const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
   let useSchema = !!schema;
@@ -827,9 +882,11 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
   let lastErr = null;
   /* 不設總時間上限：抓字/生成/補生成/補齊/核對都等模型跑完、回失敗或使用者取消 */
   const timeoutMs = 0;
+  let configRetried = false;
   for (let attempt = 0; attempt < 4; attempt++) {
     let gRes, body;
     try {
+      countSentRequest(modelName, apiKey);
       gRes = await fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -850,10 +907,12 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       break;
     }
     if (!gRes.ok) {
-      /* 模型不接受思考等級或格式設定時，依序拿掉重試，不直接失敗 */
-      if (gRes.status === 400 && !/API key/i.test(body.error?.message || "")) {
-        if (useThinking) { useThinking = false; continue; }
-        if (useSchema) { useSchema = false; continue; }
+      /* 400 只在明確是思考/格式設定問題時，拿掉設定重送一次；其他 400 直接停，不白耗請求 */
+      if (gRes.status === 400 && !configRetried && isConfig400(body) && (useThinking || useSchema)) {
+        configRetried = true;
+        useThinking = false;
+        useSchema = false;
+        continue;
       }
       const err = new Error(body.error?.message || `HTTP ${gRes.status}`);
       err.status = gRes.status;
@@ -863,8 +922,10 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       throw err;
     }
     const finishReason = body.candidates?.[0]?.finishReason || "";
+    const rawText = geminiCandidateText(body);
+    if (!rawText.trim()) throw emptyResponseError(body, modelName);
     try {
-      return parseGeminiJsonText(geminiCandidateText(body) || "{}");
+      return parseGeminiJsonText(rawText);
     } catch (e) {
       e.finishReason = finishReason;
       e.model = modelName;
@@ -879,7 +940,7 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
 
 /* 串流生成：邊收邊把完整的 item 物件解析出來，逐張回呼顯示 */
 async function callGeminiJsonStream(apiKey, parts, onItem) {
-  const doFetch = (useSchema) => fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
+  const doFetch = (useSchema) => { countSentRequest("gemini-3.5-flash-lite", apiKey); return fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -889,11 +950,12 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
         ...(useSchema ? { responseSchema: GEMINI_SCHEMAS.card } : {}),
       },
     }),
-  }, 0, "gemini-3.5-flash-lite");
+  }, 0, "gemini-3.5-flash-lite"); };
   let res = await doFetch(true);
   if (!res.ok && res.status === 400) {
     const body = await res.clone().json().catch(() => ({}));
-    if (!/API key/i.test(body.error?.message || "")) res = await doFetch(false);
+    if (isConfig400(body)) res = await doFetch(false);
+    else noteGeminiResponse("gemini-3.5-flash-lite", apiKey, res, body);
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -992,12 +1054,13 @@ function showSupplementBar(show) {
   bar.classList.toggle("hidden", !show);
   bar.style.display = show ? "flex" : "none";
   const btn = $("supplementBtn");
-  if (btn && show) { btn.disabled = false; btn.textContent = "補生成"; }
+  if (btn && show) { btn.disabled = aiBusy; btn.textContent = "補生成"; }
 }
 
-/* 使用者按「補生成」才補一輪：缺的卡每批 5 張平行，只補缺欄位；
+/* 使用者按「補生成」才補一輪：缺的卡每批 5 張、最多 2 批同時，只補缺欄位；
    補完再檢查，仍缺就再次顯示紅字＋按鈕，不自動無限等。可取消。 */
 async function runSupplementGeneration() {
+  if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
   const ctx = state.supplementCtx;
   const btn = $("supplementBtn");
   if (!ctx || btn?.disabled) return;
@@ -1013,8 +1076,8 @@ async function runSupplementGeneration() {
   const inputs = ctx.supplementInput(missing);
   const batches = [];
   for (let i = 0; i < inputs.length; i += 5) batches.push(inputs.slice(i, i + 5));
-  const results = await Promise.allSettled(batches.map((batch) =>
-    callGeminiJsonStream(apiKey, [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ctx.fillOne)));
+  const results = await runBatchesLimited(batches, (batch) =>
+    callGeminiJsonStream(apiKey, [{ text: ctx.cardRules + "\n輸入清單：" + JSON.stringify(batch) }], ctx.fillOne));
   for (const r of results) {
     if (r.status === "rejected") { err = r.reason; reason = friendlyGeminiError(r.reason); }
     else if (r.value.finishReason === "MAX_TOKENS") reason = reason || "AI 回傳太長被截斷";
@@ -1037,10 +1100,12 @@ async function runSupplementGeneration() {
     progress.done();
     showToast("補生成完成，卡片都完整了");
   }
-  if (btn) { btn.disabled = false; btn.textContent = "補生成"; }
+  if (btn) { btn.textContent = "補生成"; }
+  endAiOperation();
 }
 
 async function runExtraction() {
+  if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
   if (!state.selectedBlob) return;
   const btn = $("extractBtn");
   btn.disabled = true;
@@ -1235,7 +1300,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     const cleanContextOriginal = (raw, term) => {
       let t = String(raw || "").trim();
       if (!t || wordListMode) return t;
-      const label = t.match(/^\(?[A-Da-d]\)?[.)、:：]?\s+(.+)$/);
+      const label = t.match(/^(?:\([A-Da-d]\)|[A-Da-d][.)、:：])\s+(.+)$/);
       if (label) t = label[1].trim();
       const enWords = (t.match(/[A-Za-z][A-Za-z'\-]*/g) || []).length;
       const hasChinese = /[\u4e00-\u9fff]/.test(t);
@@ -1295,7 +1360,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
 
-    /* 第二段：分批平行生成完整卡片，完成一批就填一批 */
+    /* 第二段：分批生成完整卡片（最多 2 批同時），完成一批就填一批 */
     progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
@@ -1373,13 +1438,13 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
       const card = state.extractedItems.find((x) => x._uid === ti);
       return { ...t, missing_fields: cardMissingFields(card) };
     });
-    /* 每批 5 張平行生成，串流逐張填入畫面；缺卡或缺必要欄位算未完成 */
+    /* 每批 5 張、最多 2 批同時生成，串流逐張填入畫面；缺卡或缺必要欄位算未完成 */
     let streamErr = null;
     let streamReason = "";
     const genBatches = [];
     for (let i = 0; i < terms.length; i += 5) genBatches.push(terms.slice(i, i + 5));
-    const genResults = await Promise.allSettled(genBatches.map((batch) =>
-      callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], fillOne)));
+    const genResults = await runBatchesLimited(genBatches, (batch) =>
+      callGeminiJsonStream(apiKey, [{ text: cardRules + "\n輸入清單：" + JSON.stringify(batch) }], fillOne));
     for (const r of genResults) {
       if (r.status === "rejected") {
         if (!streamErr || r.reason?.isCancelled) streamErr = r.reason;
@@ -1445,8 +1510,8 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     if (summaryEl) summaryEl.textContent = reason;
     showToast("辨識失敗，原因寫在右邊「確認單字」區");
   } finally {
-    btn.disabled = false;
     btn.textContent = "開始辨識單字與考點";
+    endAiOperation();
   }
 }
 
@@ -1498,6 +1563,7 @@ async function saveBatchCards() {
 }
 
 async function generateCardFromWord(inputId = "manualWordInput", btnId = "manualWordAddBtn") {
+  if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
   const input = $(inputId);
   const word = (input?.value || "").trim();
   if (!word) {
@@ -1559,8 +1625,8 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
     progress.fail();
     showToast("生成錯誤：" + friendlyGeminiError(err));
   } finally {
-    btn.disabled = false;
     btn.textContent = "加入";
+    endAiOperation();
   }
 }
 
@@ -1815,7 +1881,7 @@ function backfillPrompt(input, mustFill) {
 
 let backfillRunning = false;
 async function runBackfill() {
-  if (backfillRunning) return;
+  if (backfillRunning || aiBusy) { if (aiBusy) showToast("AI 進行中，請等它跑完或按取消"); return; }
   const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
   const targets = VocabStore.getCards().filter((c) => backfillNeeds(c).length);
   const status = $("backfillStatus");
@@ -1954,7 +2020,7 @@ async function runBackfill() {
     showToast("補齊失敗：" + friendlyGeminiError(err));
   } finally {
     backfillRunning = false;
-    if (btn) btn.disabled = false;
+    endAiOperation();
   }
 }
 

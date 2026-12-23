@@ -266,7 +266,7 @@
         </div>
         <div class="first-intro-section">
           <h3>1. 拍照訂正</h3>
-          <p>拍紅筆或螢光筆標記的考卷，網站會抓出單字和片語，做成字卡。整張單字表可以用「單字清單辨識」。抓字模型自己選：Gemini 4 Hydrogen 最準（每天免費 20 次）、Gemini 3.8 Flash 次準（每天 20 次，額度分開算）、Gemini 3.5 Flash Lite 額度最多（每天 500 次，抓字會切圖核對）。預設 Gemini 4 Hydrogen，會記住上次選的；只用選的那個，失敗就停、不會自動換其他模型。拍照頁會顯示每個模型今天已用幾次、還剩幾次；失敗時會寫明原因和下一步；次數成功才扣，伺服器忙不扣。抓字和生成都會等到有結果或按「取消」，不會等太久自動停止。抓字模型同時抓照片原句和手寫中文，原文只抓文章句、正確答案會填回題幹，原句由程式直接保留，不會被生成弄丟；卡片內容生成固定用 Gemini 3.5 Flash Lite，分批逐張生成；中文、例句等沒生成到的會寫明缺什麼，請按紅字旁的「補生成」補齊。存入前請自己檢查，辨識可能多抓或漏抓；原圖會存在「訂正原圖」。</p>
+          <p>拍紅筆或螢光筆標記的考卷，網站會抓出單字和片語，做成字卡。整張單字表可以用「單字清單辨識」。抓字模型自己選：Gemini 4 Hydrogen 最準（每天免費 20 次）、Gemini 3.8 Flash 次準（每天 20 次，額度分開算）、Gemini 3.5 Flash Lite 額度最多（每天 500 次，抓字會切圖核對）。預設 Gemini 4 Hydrogen，會記住上次選的；只用選的那個，失敗就停、不會自動換其他模型。拍照頁會顯示每個模型今天已用幾次、還剩幾次；失敗時會寫明原因和下一步；次數會顯示已送出和成功幾次，失敗也看得到。抓字和生成都會等到有結果或按「取消」，不會等太久自動停止。抓字模型同時抓照片原句和手寫中文，原文只抓文章句、正確答案會填回題幹，原句由程式直接保留，不會被生成弄丟；卡片內容生成固定用 Gemini 3.5 Flash Lite，分批逐張生成；中文、例句等沒生成到的會寫明缺什麼，請按紅字旁的「補生成」補齊。存入前請自己檢查，辨識可能多抓或漏抓；原圖會存在「訂正原圖」。</p>
         </div>
         <div class="first-intro-section">
           <h3>2. 複習字卡</h3>
@@ -360,7 +360,7 @@
   <script src="./js/storage.js?v=20261222localsplit1"></script>
   <script src="./js/spotify.js?v=20261222starentry1"></script>
   <script src="./js/ceec-levels.js?v=20261220e"></script>
-  <script src="./js/app.js?v=20261223manualmodel1"></script>
+  <script src="./js/app.js?v=20261223recognitionfix1"></script>
   <script src="./js/theme.js?v=20261220dark"></script>
   <script src="./js/pull-refresh.js?v=20261222pullarrow1"></script>
   <script src="./js/offline.js?v=20261222offline1"></script>
