@@ -10,7 +10,7 @@ const state = {
   extractSummaryBase: "",
   supplementCtx: null, // 辨識後補生成用（terms/規則/填卡函式），按「補生成」才跑
   captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
-  extractModel: "auto", // auto 或指定抓字模型 id
+  extractModel: "gemini-4-hydrogen", // 手動選擇的抓字模型 id
   libraryFilter: "all",
   libraryCardsMap: new Map(),
   notesMap: new Map(),
@@ -684,7 +684,7 @@ function friendlyGeminiError(err) {
   const who = err?.model ? `${modelLabel(err.model)}：` : "";
   if (err?.isDetailedList) return msg;
   if (err?.isCancelled) return `${who}已取消這次辨識／生成，沒有繼續等待。下一步：需要時再按一次開始。`;
-  if (err?.isTimeout) return `${who}等太久沒有回應，已自動停止，不會一直卡住（這次不扣次數）。下一步：檢查網路後再試，或改用自動／其他模型。`;
+  if (err?.isTimeout) return `${who}等太久沒有回應，已自動停止，不會一直卡住（這次不扣次數）。下一步：檢查網路後再試，或改選其他模型。`;
   if (err?.isBadJson || /JSON|double-quoted|Unexpected token|Unexpected end/i.test(msg)) {
     return `${who}AI 回傳格式壞掉，自動重試後還是失敗。下一步：再按一次辨識；一直失敗就換一個抓字模型或換一張照片。`;
   }
@@ -693,12 +693,12 @@ function friendlyGeminiError(err) {
   }
   if (err?.status === 429 || /429|quota|RESOURCE_EXHAUSTED|too many requests/i.test(detail)) {
     if (/PerMinute|per minute|RATE_LIMIT/i.test(detail) && !/PerDay|per day/i.test(detail)) {
-      return `${who}請求太頻繁（每分鐘上限），不是今天額度用完。下一步：等 1 分鐘再試，或改用自動／其他模型。`;
+      return `${who}請求太頻繁（每分鐘上限），不是今天額度用完。下一步：等 1 分鐘再試，或改選其他模型。`;
     }
-    return `${who}今天的免費額度用完了（或請求太頻繁）。下一步：改用自動或其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。`;
+    return `${who}今天的免費額度用完了（或請求太頻繁）。下一步：改選其他模型繼續，或等額度重置（太平洋午夜，台灣下午 3–4 點）。`;
   }
   if (err?.status === 404 || /not found|NOT_FOUND|not supported|is not available/i.test(detail)) {
-    return `${who}這個模型對你的 API Key／專案沒有開通或已下架。下一步：改選「自動」或其他模型；想用這個模型，要到 Google AI Studio 確認專案有開通。`;
+    return `${who}這個模型對你的 API Key／專案沒有開通或已下架。下一步：改選其他模型；想用這個模型，要到 Google AI Studio 確認專案有開通。`;
   }
   if (err?.status === 403 || /PERMISSION_DENIED|permission|API has not been used|disabled|restricted/i.test(detail)) {
     return `${who}API Key 權限不足（專案沒啟用 Gemini API，或 Key 被限制用途）。下一步：到 Google AI Studio 重新領一把 Key 貼上，或檢查專案設定。`;
@@ -707,7 +707,7 @@ function friendlyGeminiError(err) {
     return `${who}Google 拒絕了這次請求（照片太大、格式不支援，或請求內容有問題）。下一步：換一張較清楚、較小的照片再試；一直失敗請把這句話截圖回報。`;
   }
   if (err?.status === 500 || err?.status === 503 || /503|overloaded|UNAVAILABLE|high demand|INTERNAL/i.test(detail)) {
-    return `${who}Google 伺服器目前太忙或暫時故障，不是你的問題。下一步：等一下再試，或改用自動／其他模型。`;
+    return `${who}Google 伺服器目前太忙或暫時故障，不是你的問題。下一步：等一下再試，或改選其他模型。`;
   }
   if (/Failed to fetch|NetworkError|network|Load failed/i.test(msg)) {
     return `${who}網路連線失敗，請求沒有送到 Google（這次不算額度）。下一步：檢查網路後再試。`;
@@ -715,7 +715,7 @@ function friendlyGeminiError(err) {
   if (err?.finishReason === "MAX_TOKENS") return `${who}AI 回傳太長被截斷。下一步：照片分開一張一張辨識，或再試一次。`;
   if (err?.finishReason === "SAFETY" || err?.finishReason === "RECITATION") return `${who}AI 沒有回傳內容（被安全機制擋下）。下一步：換一張照片再試。`;
   if (/[\u4e00-\u9fff]/.test(msg)) return who && !msg.startsWith(who) ? who + msg : msg;
-  return `${who}AI 處理失敗（Google 沒有給明確原因${err?.status ? `，錯誤碼 ${err.status}` : ""}）。下一步：再試一次，或改用自動／其他模型。`;
+  return `${who}AI 處理失敗（Google 沒有給明確原因${err?.status ? `，錯誤碼 ${err.status}` : ""}）。下一步：再試一次，或改選其他模型。`;
 }
 
 /* 從可能壞掉的文字裡救回完整的 item 物件，救到幾張算幾張 */
@@ -825,8 +825,8 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
   let useSchema = !!schema;
   let useThinking = !!opts.thinkingLevel;
   let lastErr = null;
-  /* 抓字不設總時間上限：等模型回來、回失敗或使用者取消；生成/補齊維持 45 秒，核對維持呼叫端指定的 30 秒 */
-  const timeoutMs = opts.timeoutMs || ((opts.schema === "card" || opts.schema === "backfill") ? 45000 : 0);
+  /* 不設總時間上限：抓字/生成/補生成/補齊/核對都等模型跑完、回失敗或使用者取消 */
+  const timeoutMs = 0;
   for (let attempt = 0; attempt < 4; attempt++) {
     let gRes, body;
     try {
@@ -889,7 +889,7 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
         ...(useSchema ? { responseSchema: GEMINI_SCHEMAS.card } : {}),
       },
     }),
-  }, 45000, "gemini-3.5-flash-lite");
+  }, 0, "gemini-3.5-flash-lite");
   let res = await doFetch(true);
   if (!res.ok && res.status === 400) {
     const body = await res.clone().json().catch(() => ({}));
@@ -953,7 +953,6 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
     try {
       chunkResult = await Promise.race([
         reader.read(),
-        sleepMs(20000).then(() => { throw aiTimeoutError("gemini-3.5-flash-lite"); }),
         ...(activeAiController ? [new Promise((_, reject) => {
           if (activeAiController.signal.aborted) reject(aiCancelError("gemini-3.5-flash-lite"));
           else activeAiController.signal.addEventListener("abort", () => reject(aiCancelError("gemini-3.5-flash-lite")), { once: true });
@@ -1094,8 +1093,8 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、**context_original（必填）**：原文只抓文章/題幹裡的完整句子照抄，不要改寫、不要只抄半句；同一句有好幾個標記字時，每個字都附同一句。**正確答案選項是單字/片語時，要填回文章/題幹的空格句，那句才是原文；找不到題幹句才用選項本身。克漏字、文意選填都把正確答案填回文章句。篇章結構選項是完整句子、單字在句中，可以用那句當原文。閱讀題目句可當原文；表格/對話抓包含單字的完整行句；跨頁只抓看得到的部分，不編造。錯誤選項、單字清單/詞彙表不能當原文；純單字表沒有原文就空字串。**禁止偷懶全部給空字串，禁止自己編例句冒充原文。
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
-    /* 第一段抓字：先用 gemini-4-hydrogen 整張抓一次；失敗/額度用完換
-       gemini-3.8-flash 整張抓一次；再失敗才切 lite 三段切圖＋整張。 */
+    /* 第一段抓字：只用使用者手選的模型，失敗就停，不自動換。
+       選 Gemini 3.5 Flash Lite 時用三段切圖＋整張管線。 */
     const verifyCrops = []; /* 放大切圖留給核對用，標記看得更清楚 */
     const photoGroups = [];
     for (let i = 0; i < state.currentImageDataUrls.length; i++) {
@@ -1132,15 +1131,13 @@ ${jsonTail}`;
     }
     const extractModels = [];
     const extractFailures = []; /* {label, reason} 逐一記錄，畫面要講清楚為什麼換/為什麼失敗 */
-    const chosenModel = state.extractModel || "auto";
+    const chosenModel = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(state.extractModel) ? state.extractModel : "gemini-4-hydrogen";
     let sectionResults = [];
     for (const group of photoGroups) {
       let usedStrong = false;
-      const wantLite = chosenModel === "auto" || chosenModel === "gemini-3.5-flash-lite";
+      const wantLite = chosenModel === "gemini-3.5-flash-lite";
       if (group.wholeData && chosenModel !== "gemini-3.5-flash-lite") {
-        const strongModels = (chosenModel === "auto"
-          ? [["gemini-4-hydrogen", "Gemini 4 Hydrogen"], ["gemini-3.8-flash", "Gemini 3.8 Flash"]]
-          : [[chosenModel, modelLabel(chosenModel)]]);
+const strongModels = [[chosenModel, modelLabel(chosenModel)]];
         for (let mi = 0; mi < strongModels.length && !usedStrong; mi++) {
           const [modelId, modelLabel] = strongModels[mi];
           try {
@@ -1157,14 +1154,12 @@ ${jsonTail}`;
             e.model = e.model || modelId;
             extractFailures.push({ label: modelLabel, reason: friendlyGeminiError(e) });
             if (isFatalKeyErr(e)) throw e; /* Key 壞了換模型也沒用，立刻停，不浪費額度 */
-            if (chosenModel !== "auto") break; /* 自己選的模型只用那個，失敗不自動換 */
-            const nextLabel = mi + 1 < strongModels.length ? strongModels[mi + 1][1] : "3.5 Flash Lite";
-            progress.note(`${modelLabel} 失敗（${friendlyGeminiError(e)}）改用 ${nextLabel} 抓字…`);
+break; /* 手選模型只用那個，失敗就停，不自動換 */
           }
         }
       }
       if (!usedStrong && wantLite) {
-        extractModels.push("3.5 Flash Lite");
+        extractModels.push("Gemini 3.5 Flash Lite");
         let liteResults = await Promise.allSettled(group.liteJobs.map(async (job, ji) => {
           if (ji) await sleepMs(ji * 400);
           return job();
@@ -1186,7 +1181,7 @@ ${jsonTail}`;
       }
       progress.note("");
     }
-    const allStrong = extractModels.length > 0 && extractModels.every((m) => m !== "3.5 Flash Lite");
+    const allStrong = extractModels.length > 0 && extractModels.every((m) => m !== "Gemini 3.5 Flash Lite");
     const extractModelLabel = [...new Set(extractModels)].join("＋");
     const okSections = sectionResults.filter((r) => r.status === "fulfilled");
     if (!okSections.length) {
@@ -1203,7 +1198,7 @@ ${jsonTail}`;
       throw err;
     }
     const failureNote = extractFailures.length
-      ? `（${extractFailures.map((f) => f.reason).join("；")}已自動改用其他模型完成抓字）`
+      ? `（部分照片抓字失敗：${extractFailures.map((f) => f.reason).join("；")}）`
       : "";
     const failedSections = sectionResults.length - okSections.length;
     /* 去重正規化：carry...through 與 carry through 視為同一個；
@@ -1425,7 +1420,7 @@ ${jsonTail}`;
         ...(verifyCrops.length
           ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
           : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
-        ], "gemini-3.5-flash-lite", { schema: "verify", timeoutMs: 30000 });
+        ], "gemini-3.5-flash-lite", { schema: "verify" });
         const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
         const uids = [];
         for (const name of bad) {
@@ -2228,19 +2223,18 @@ function bindEvents() {
   $("modeCorrectionBtn")?.addEventListener("click", () => setCaptureMode("correction"));
   $("modeWordListBtn")?.addEventListener("click", () => setCaptureMode("wordlist"));
   const setExtractModel = (model) => {
+    if (!["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(model)) model = "gemini-4-hydrogen"; /* 舊的自動改預設 Hydrogen */
     state.extractModel = model;
     try { localStorage.setItem("gsat_extract_model", model); } catch (e) { /* ignore */ }
     document.querySelectorAll(".model-choice").forEach((b) => b.classList.toggle("active", b.dataset.model === model));
     const hint = $("modelChoiceHint");
-    if (hint) hint.textContent = model === "auto"
-      ? "自動：先用最準的 Hydrogen，額度用完或失敗自動換 3.8 Flash，再不行換 Lite。自己選一個模型時，只用那個，失敗不會自動換。"
-      : `只用 ${modelLabel(model)} 抓字，失敗不會自動換其他模型，畫面會寫明失敗原因。卡片內容生成還是用 Lite。`;
+    if (hint) hint.textContent = `只用 ${modelLabel(model)} 抓字，失敗就停、不會自動換其他模型，畫面會寫明失敗原因。卡片內容生成固定用 Gemini 3.5 Flash Lite。`;
     renderModelUsage();
   };
   document.querySelectorAll(".model-choice").forEach((btn) => {
     btn.addEventListener("click", () => setExtractModel(btn.dataset.model));
   });
-  setExtractModel(localStorage.getItem("gsat_extract_model") || "auto");
+  setExtractModel(localStorage.getItem("gsat_extract_model") || "gemini-4-hydrogen");
   $("extractBtn").addEventListener("click", runExtraction);
   $("supplementBtn")?.addEventListener("click", runSupplementGeneration);
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
