@@ -52,7 +52,7 @@ function looksInflectedVerb(term) {
 function fixVerbBaseTerm(term, pos, variants) {
   const t = String(term || "").trim();
   const p = String(pos || "").toLowerCase();
-  if (!t || !/v\./.test(p)) return t;
+  if (!t || !/(^|[^a-z])v\./.test(p)) return t; /* adj./adv. 不改原形，只有 v. 才改 */
   if (!looksInflectedVerb(t)) return t;
   const cands = (variants || []).map((v) => String(v || "").trim())
     .filter((v) => v && !looksInflectedVerb(v));
@@ -1848,12 +1848,18 @@ ${jsonTail}`;
 }
 
 async function saveBatchCards() {
-  const selected = state.extractedItems
-    .filter((x) => x._selected !== false && x.term.trim() && x.meaning_zh.trim())
+  const SAVE_REQUIRED = [["pos","詞性"],["meaning_zh","中文釋義"],["example_sentence","例句"],["cloze_sentence","克漏字"],["collocations","搭配詞"]];
+  const missingOf = (x) => SAVE_REQUIRED.filter(([k]) => !x._edited?.[k] && !String(x[k] || "").trim()).map(([,label]) => label);
+  const chosen = state.extractedItems.filter((x) => x._selected !== false && String(x.term || "").trim());
+  const incomplete = chosen.filter((x) => x._pending || missingOf(x).length);
+  const complete = chosen.filter((x) => !incomplete.includes(x));
+  const selected = complete
     .map(({ _selected, _pending, _genError, _edited, _uid, ...rest }) => rest);
-
+  const blockedMsg = incomplete.length
+    ? `以下沒補生成完，先按補生成：${incomplete.map((x) => `${x.term}（缺${missingOf(x).join("、") || "內容"}）`).join("；")}` : "";
   if (!selected.length) {
-    showToast("請至少勾選一個含中英文的單字");
+    showToast(blockedMsg || "請至少勾選一個含中英文的單字");
+    if (blockedMsg) $("extractSummary").textContent = blockedMsg;
     return;
   }
 
@@ -1876,19 +1882,20 @@ async function saveBatchCards() {
       return clean;
     });
     const data = VocabStore.saveBatch(itemsWithNotes, tag);
-    state.currentImageDataUrl = "";
-    state.currentImageDataUrls = [];
+    if (!incomplete.length) { state.currentImageDataUrl = ""; state.currentImageDataUrls = []; }
     updateStatsUI(data.stats);
     showToast(`已新增 ${data.created_count} 筆、合併重複 ${data.merged_count} 筆`);
-    state.extractedItems = [];
-    clearExtractDraft();
+    state.extractedItems = state.extractedItems.filter((x) => !complete.includes(x));
+    if (!state.extractedItems.length) clearExtractDraft();
     renderExtractedItems();
     state.suspiciousUids = [];
     state.verifyDone = false;
     state.extractSummaryBase = "";
-    state.supplementCtx = null;
-    showSupplementBar(false);
-    $("extractSummary").textContent = "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
+    if (!incomplete.length) { state.supplementCtx = null; showSupplementBar(false); }
+    $("extractSummary").textContent = incomplete.length
+      ? `完整的已存入字庫。${blockedMsg}`
+      : "已存入單字庫。可切換到「複習字卡」開始練習，或繼續拍下一張。";
+    if (incomplete.length) showToast(blockedMsg);
   } catch (err) {
     showToast("儲存失敗：" + err.message);
   } finally {
@@ -2033,7 +2040,7 @@ function backfillNeeds(card) {
   if (confMissing.length) needs.push("confusable_examples");
   /* v2：舊版已檢查過的變化形（toning、eliminates）再檢查一次，
      還原原形後若已有原形卡就自動合併；檢查完不用改的記 v2，之後不再重送 */
-  if (/(^|[^a-z])(v|adj)\./.test(String(card.pos || "").toLowerCase()) && looksInflectedVerb(card.term)
+  if (/(^|[^a-z])v\./.test(String(card.pos || "").toLowerCase()) && looksInflectedVerb(card.term)
       && String(card.backfill_term_base_checked || "") !== `v2:${card.term || ""}`) needs.push("term_base");
   return needs;
 }
@@ -2062,6 +2069,7 @@ function normalizeConfusableExamples(raw, knownTerms) {
   const fromString = (text) => {
     const s = String(text || "").trim();
     if (!s) return;
+    if (/^[\[{]/.test(s)) { try { collect(JSON.parse(s), ""); return; } catch (_) {} }
     if (/\bvs\.?\b/i.test(s)) {
       for (const seg of s.split(/\s*vs\.?\s*/i)) {
         const p = VocabStore.parseConfusable(seg)[0];
@@ -2070,29 +2078,31 @@ function normalizeConfusableExamples(raw, knownTerms) {
       }
     } else {
       const p = VocabStore.parseConfusable(s)[0];
-      if (p?.example && (knownTerms || []).some(
-        (t) => t.toLowerCase() === p.term.toLowerCase())) push(p.term, p.example);
+      if (p?.example) push(p.term, p.example);
       else push("", s);
     }
   };
-  if (typeof raw === "string") fromString(raw);
-  else if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (typeof item === "string") fromString(item);
-      else if (item && typeof item === "object") {
-        const ex = item.example || item.example_sentence || item.sentence || item.text || item.value || "";
-        if (typeof ex === "string" && /\bvs\.?\b/i.test(ex)) fromString(ex);
-        else push(item.term || item.word || item.name || "", ex);
+  const collect = (value, termHint) => {
+    if (value == null) return;
+    if (typeof value === "string") {
+      const p = VocabStore.parseConfusable(value)[0];
+      if (termHint && !(p?.example)) push(termHint, value);
+      else fromString(value);
+      return;
+    }
+    if (Array.isArray(value)) { value.forEach((v) => collect(v, termHint)); return; }
+    if (typeof value === "object") {
+      const term = value.term || value.word || value.name || value.confusable_word || termHint || "";
+      const ex = value.example || value.example_sentence || value.exampleSentence
+        || value.sentence || value.text || value.value || value.confusable_example || "";
+      if (ex) { collect(ex, term); return; }
+      for (const [k, v] of Object.entries(value)) {
+        if (["term","word","name","pos","meaning","meaning_zh"].includes(k)) continue;
+        collect(v, k);
       }
     }
-  } else if (raw && typeof raw === "object") {
-    for (const [term, example] of Object.entries(raw)) {
-      if (typeof example === "string") push(term, example);
-      else if (example && typeof example === "object") {
-        push(term, example.example || example.example_sentence || example.sentence || example.text || "");
-      }
-    }
-  }
+  };
+  collect(raw, "");
   return out;
 }
 
@@ -2102,8 +2112,10 @@ function mergeBackfill(card, gen) {
   let checkedTermBase = false;
   let checkedReason = "";
   let mergeDuplicate = null;
-  const baseTerm = String(gen.base_term || "").trim();
-  if (needs.includes("term_base") || !String(card.pos || "").trim()) {
+  const posText = String(card.pos || "").toLowerCase();
+  const adjOnly = /(^|[^a-z])adj\./.test(posText) && !/(^|[^a-z])v\./.test(posText);
+  const baseTerm = adjOnly ? "" : String(gen.base_term || "").trim();
+  if (!adjOnly && (needs.includes("term_base") || !String(card.pos || "").trim())) {
     if (!baseTerm || baseTerm.toLowerCase() === String(card.term || "").trim().toLowerCase()) {
       /* AI 判斷已是原形／形容詞／名詞：已檢查，不算失敗，之後不再重送 */
       if (needs.includes("term_base")) {
@@ -2140,8 +2152,10 @@ function mergeBackfill(card, gen) {
     const entries = VocabStore.parseConfusable(card.confusable_words);
     const missingTerms = entries.filter((e) => !e.example).map((e) => e.term);
     const list = normalizeConfusableExamples(gen.confusable_examples, entries.map((e) => e.term));
+    const termKey = (t) => String(t || "").toLowerCase().replace(/\([^)]*\)/g, " ")
+      .replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/).slice(0, 3).join(" ");
     const byTerm = new Map(list.filter((e) => e.term)
-      .map((e) => [e.term.toLowerCase(), e.example]));
+      .map((e) => [termKey(e.term), e.example]));
     const usedExamples = new Set();
     let changed = false;
     /* 程式組裝標準格式「英文 (詞性) 中文：例句（翻譯）vs. …」，
@@ -2150,12 +2164,11 @@ function mergeBackfill(card, gen) {
       let example = entry.example
         ? cleanConfusableExample(entry.example, entries.map((e) => e.term)) : "";
       if (!example) {
-        example = byTerm.get(entry.term.toLowerCase()) || "";
+        example = byTerm.get(termKey(entry.term)) || "";
         if (example) usedExamples.add(example);
         else {
           /* 名稱對不上時，依缺例句的順序對應 AI 回傳的例句順序 */
-          const next = list.find((e) => !usedExamples.has(e.example)
-            && !missingTerms.some((t) => t.toLowerCase() === e.term.toLowerCase()));
+          const next = list.find((e) => !usedExamples.has(e.example));
           example = next?.example || "";
           if (example) usedExamples.add(example);
         }
