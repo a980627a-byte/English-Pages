@@ -2795,12 +2795,24 @@ function bindEvents() {
   $("cameraInput").addEventListener("change", (e) => handleImageSelected(e.target.files[0]));
   $("fileInput").addEventListener("change", (e) => handleImagesSelected(e.target.files));
 
+  const applySourceTag = (value, save = true) => {
+    const tag = String(value ?? "").trim();
+    state.currentSourceTag = tag;
+    $("sourceTagInput").value = tag;
+    document.querySelectorAll(".tag-chip").forEach((c) => c.classList.toggle("active", c.dataset.tag === tag));
+    if (save) { try { localStorage.setItem("gsat_source_tag", tag); } catch (e) { /* ignore */ } }
+  };
+  let savedSourceTag = null;
+  try { savedSourceTag = localStorage.getItem("gsat_source_tag"); } catch (e) { /* ignore */ }
+  applySourceTag(savedSourceTag === null ? $("sourceTagInput").value : savedSourceTag, false);
   document.querySelectorAll(".tag-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.querySelectorAll(".tag-chip").forEach((c) => c.classList.remove("active"));
-      chip.classList.add("active");
-      $("sourceTagInput").value = chip.dataset.tag;
-    });
+    chip.addEventListener("click", () => applySourceTag(chip.dataset.tag));
+  });
+  $("sourceTagInput").addEventListener("input", (e) => {
+    const tag = e.target.value.trim();
+    state.currentSourceTag = tag;
+    document.querySelectorAll(".tag-chip").forEach((c) => c.classList.toggle("active", c.dataset.tag === tag));
+    try { localStorage.setItem("gsat_source_tag", tag); } catch (err) { /* ignore */ }
   });
 
   const setCaptureMode = (mode) => {
