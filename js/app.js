@@ -1090,7 +1090,7 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 1. **只有紅筆標記或任何顏色螢光筆標注的單字或片語才抓，而且一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆直接畫在字上的底線、圈字、星號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。**鉛筆是灰色細線、黑筆是黑色、藍筆是深藍色，這些畫的底線、圈字、手寫都不算標記，不要抓；抓之前先確認顏色：只有鮮紅色的紅筆或半透明亮色的螢光筆才抓。字同時有鉛筆和螢光筆的要抓，只有鉛筆/黑筆的不抓**（例如只有鉛筆底線的 rankings 不要抓）；沒有紅筆/螢光筆標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定時，紅筆/螢光筆的寧可多抓不要漏，鉛筆/黑筆的不要抓。一頁可能近二十個標記，不可只挑幾個。
 1b. **只抓被標記的部分，不可擴大**：term 只能是被紅筆/螢光筆直接標到的字或片語本身，不要把前後沒被標到的字一起抓進來（例如只有 deal 被塗亮，term 就是 deal，不可寫成 a great deal of effort）。**箭頭、打勾、圈選項字母（A/B/C/D）、刪除線或任何只是穿過/碰到某個字的線條，都不算標記那個字**——只有底線、圈字、塗亮直接作用在字上才算；被箭頭或打勾碰到但本身沒有底線/圈/塗亮的字不要抓。
 2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。
-3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、**context_original（必填）**：必須把圖片中包含該字/片語的完整原句照抄進來，不要改寫、不要只抄半句、不要漏掉；同一句有好幾個標記字時，每個字都附同一句原句。**只有照片真的沒有句子（純單字表）才准空字串**。禁止偷懶全部給空字串，禁止自己編例句冒充原文。
+3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、**context_original（必填）**：原文只抓文章/題幹裡的完整句子照抄，不要改寫、不要只抄半句；同一句有好幾個標記字時，每個字都附同一句。**正確答案選項是單字/片語時，要填回文章/題幹的空格句，那句才是原文；找不到題幹句才用選項本身。克漏字、文意選填都把正確答案填回文章句。篇章結構選項是完整句子、單字在句中，可以用那句當原文。閱讀題目句可當原文；表格/對話抓包含單字的完整行句；跨頁只抓看得到的部分，不編造。錯誤選項、單字清單/詞彙表不能當原文；純單字表沒有原文就空字串。**禁止偷懶全部給空字串，禁止自己編例句冒充原文。
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
     /* 第一段抓字：先用 gemini-4-hydrogen 整張抓一次；失敗/額度用完換
@@ -1235,11 +1235,25 @@ ${jsonTail}`;
     const displayTerm = (t) => String(t || "").trim()
       .replace(/\s*[.\u2026]{2,}\s*/g, "...")
       .replace(/\s+/g, " ");
+    /* 原文程式檢查（訂正辨識）：只是選項標籤行或清單一行就清掉，完整句子不誤刪 */
+    const cleanContextOriginal = (raw, term) => {
+      let t = String(raw || "").trim();
+      if (!t || wordListMode) return t;
+      const label = t.match(/^\(?[A-Da-d]\)?[.)、:：]?\s+(.+)$/);
+      if (label) t = label[1].trim();
+      const enWords = (t.match(/[A-Za-z][A-Za-z'\-]*/g) || []).length;
+      const hasChinese = /[\u4e00-\u9fff]/.test(t);
+      if (t.toLowerCase() === String(term || "").trim().toLowerCase()) return "";
+      if (hasChinese && enWords <= 4) return ""; /* 清單一行：單字＋中文 */
+      if (enWords <= 3 && !/[.!?]$/.test(t)) return ""; /* 選項單字/片語本身 */
+      return t;
+    };
     const stage1 = { summary: "", items: [] };
     const seenTerms = new Map();
     for (const r of okSections) {
       for (const x of (r.value.items || [])) {
         if (!x || !String(x.term || "").trim()) continue;
+        x = { ...x, context_original: cleanContextOriginal(x.context_original, x.term) };
         const key = normTermKey(x.term);
         if (!key) continue;
         const richness = String(x.meaning_hint || "").length + String(x.context_original || "").length;
@@ -2539,6 +2553,18 @@ const CHANGELOG = [
     items: [
       "拍照辨識後卡片改成分批生成，逐張填入，不用等全部寫完。",
       "有卡片沒生成到或缺中文、例句，會寫明是哪幾張、缺什麼，旁邊有紅字提醒：請按「補生成」補齊，不會自動一直等。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 22,
+    feature: true,
+    date: "2026-12-23",
+    time: "17:56",
+    summary: "原文只抓文章句，正確答案會填回題幹。",
+    items: [
+      "拍照辨識的原文只抓文章或題幹的句子；正確答案是選項時，會填回題幹空格那一句。",
+      "錯誤選項和單字清單不會再被當成原文。",
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
