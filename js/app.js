@@ -811,73 +811,6 @@ async function fetchGemini(url, options, timeoutMs, modelName) {
     if (external) external.removeEventListener("abort", onAbort);
   }
 }
-/* 抓字串流：有資料進來就繼續等，不用總時間切掉；
-   連續 idleMs 完全沒資料才停。取消立即停。回傳收集好的文字。 */
-async function fetchGeminiIdleStream(url, options, idleMs, modelName) {
-  const ctrl = new AbortController();
-  const external = activeAiController?.signal;
-  let timedOut = false;
-  let timer = null;
-  const arm = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, idleMs);
-  };
-  const onAbort = () => ctrl.abort();
-  if (external) {
-    if (external.aborted) throw aiCancelError(modelName);
-    external.addEventListener("abort", onAbort, { once: true });
-  }
-  try {
-    arm();
-    const res = await fetch(url, { ...options, signal: ctrl.signal });
-    if (!res.ok) {
-      arm();
-      const errorBody = await res.json().catch(() => ({}));
-      return { res, errorBody, text: "", finishReason: "" };
-    }
-    if (!res.body?.getReader) {
-      arm();
-      const body = await res.json().catch(() => ({}));
-      return { res, errorBody: null, text: geminiCandidateText(body), finishReason: body.candidates?.[0]?.finishReason || "" };
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let sseBuf = "", text = "", finishReason = "";
-    for (;;) {
-      arm(); /* 每收到一段資料就重新計 idle */
-      const { done, value } = await Promise.race([
-        reader.read(),
-        new Promise((_, reject) => {
-          if (ctrl.signal.aborted) reject(new Error("aborted"));
-          else ctrl.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-        }),
-      ]);
-      if (done) break;
-      sseBuf += decoder.decode(value, { stream: true });
-      const lines = sseBuf.split("\n");
-      sseBuf = lines.pop() || "";
-      for (const line of lines) {
-        const t = line.trim();
-        if (!t.startsWith("data:")) continue;
-        const payload = t.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const chunk = JSON.parse(payload);
-          if (chunk.candidates?.[0]?.finishReason) finishReason = chunk.candidates[0].finishReason;
-          text += geminiCandidateText(chunk);
-        } catch (e) { /* 忽略壞掉的 chunk */ }
-      }
-    }
-    return { res, errorBody: null, text, finishReason };
-  } catch (e) {
-    if (external?.aborted) throw aiCancelError(modelName);
-    if (timedOut) throw aiTimeoutError(modelName);
-    e.model = modelName; throw e;
-  } finally {
-    clearTimeout(timer);
-    if (external) external.removeEventListener("abort", onAbort);
-  }
-}
 function noteGeminiResponse(modelName, apiKey, res, body) {
   if (res.ok) { countModelRequest(modelName, apiKey); return; }
   if (res.status === 429) {
@@ -894,37 +827,22 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
   let lastErr = null;
   const timeoutMs = opts.timeoutMs || ((opts.schema === "card" || opts.schema === "backfill") ? 45000 : 60000);
   for (let attempt = 0; attempt < 4; attempt++) {
-    let gRes, body, streamText = null, streamFinish = "";
-    const reqBody = JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: {
-        responseMimeType: "application/json",
-        ...(useThinking ? { thinkingConfig: { thinkingLevel: String(opts.thinkingLevel).toUpperCase() } } : {}),
-        ...(useSchema ? { responseSchema: schema } : {}),
-      },
-    });
+    let gRes, body;
     try {
-      if (opts.streamIdleMs) {
-        /* 抓字：串流，有資料就繼續等；成功收完才扣次數，中途失敗不扣 */
-        const out = await fetchGeminiIdleStream(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`,
-          { method: "POST", headers: { "Content-Type": "application/json" }, body: reqBody },
-          opts.streamIdleMs, modelName);
-        gRes = out.res;
-        body = out.errorBody || {};
-        streamText = out.text;
-        streamFinish = out.finishReason;
-        if (gRes.ok) countModelRequest(modelName, apiKey);
-        else noteGeminiResponse(modelName, apiKey, gRes, body);
-      } else {
-        gRes = await fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: reqBody,
-        }, timeoutMs, modelName);
-        body = await gRes.json().catch(() => ({}));
-        noteGeminiResponse(modelName, apiKey, gRes, body);
-      }
+      gRes = await fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            ...(useThinking ? { thinkingConfig: { thinkingLevel: String(opts.thinkingLevel).toUpperCase() } } : {}),
+            ...(useSchema ? { responseSchema: schema } : {}),
+          },
+        }),
+      }, timeoutMs, modelName);
+      body = await gRes.json().catch(() => ({}));
+      noteGeminiResponse(modelName, apiKey, gRes, body);
     } catch (e) {
       e.model = modelName;
       lastErr = e;
@@ -943,9 +861,9 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       err.model = modelName;
       throw err;
     }
-    const finishReason = streamText !== null ? streamFinish : (body.candidates?.[0]?.finishReason || "");
+    const finishReason = body.candidates?.[0]?.finishReason || "";
     try {
-      return parseGeminiJsonText((streamText !== null ? streamText : geminiCandidateText(body)) || "{}");
+      return parseGeminiJsonText(geminiCandidateText(body) || "{}");
     } catch (e) {
       e.finishReason = finishReason;
       e.model = modelName;
@@ -1194,7 +1112,7 @@ ${jsonTail}`;
         liteJobs.push(() => callGeminiJson(apiKey, [
           { text: `這是${whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
-        ], "gemini-3.5-flash-lite", { streamIdleMs: 30000 }));
+        ]));
       }
       sections.forEach((data, si) => {
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
@@ -1202,7 +1120,7 @@ ${jsonTail}`;
         liteJobs.push(() => callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
-        ], "gemini-3.5-flash-lite", { streamIdleMs: 30000 }));
+        ]));
       });
       photoGroups.push({
         wholeData,
@@ -1229,7 +1147,7 @@ ${jsonTail}`;
             const dataStrong = await callGeminiJson(apiKey, [
               { text: `這是${group.whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
               { inline_data: { mime_type: group.mime, data: group.wholeData } },
-            ], modelId, { thinkingLevel: "medium", streamIdleMs: 30000 });
+            ], modelId, { thinkingLevel: "medium" });
             if (!dataStrong || !Array.isArray(dataStrong.items)) throw new Error(`${modelLabel} 回傳格式不正確`);
             sectionResults.push({ status: "fulfilled", value: dataStrong });
             usedStrong = true;
