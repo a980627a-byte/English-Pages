@@ -127,7 +127,9 @@ window.VocabStore = (() => {
   }
 
   const IRREGULAR_BASE = { went:"go", gone:"go", took:"take", taken:"take", saw:"see", seen:"see", wrote:"write", written:"write", bought:"buy", brought:"bring", thought:"think", taught:"teach", caught:"catch", children:"child", men:"man", women:"woman", feet:"foot", teeth:"tooth", mice:"mouse", people:"person" };
+  const ADJ_KEEP = new Set(["interested","interesting","bored","boring","tired","tiring","excited","exciting","surprised","surprising","amazed","amazing","annoyed","annoying","disappointed","disappointing","satisfied","satisfying","confused","confusing","embarrassed","embarrassing","frightened","frightening","worried","worrying","relaxed","relaxing","pleased","pleasing","shocked","shocking","depressed","depressing","exhausted","exhausting","fascinated","fascinating","terrified","terrifying","thrilled","thrilling","delighted","convincing","charming","demanding","promising","rewarding","striking","outstanding","overwhelmed","overwhelming","frustrated","frustrating"]);
   function stemToken(w) {
+    if (ADJ_KEEP.has(w)) return w;
     if (IRREGULAR_BASE[w]) return IRREGULAR_BASE[w];
     if (/ies$/.test(w) && w.length > 4) return w.slice(0, -3) + "y";
     if (/ied$/.test(w) && w.length > 4) return w.slice(0, -3) + "y";
@@ -138,8 +140,9 @@ window.VocabStore = (() => {
     return w;
   }
   function duplicateKey(card) {
+    const isAdj = /adj\./i.test(String(card?.pos || ""));
     return String(card?.term || "").toLowerCase().replace(/\.\.\.|…/g, " ").replace(/[^a-z0-9'\- ]/g, " ")
-      .split(/\s+/).filter(Boolean).map(stemToken).join(" ");
+      .split(/\s+/).filter(Boolean).map((w) => (isAdj && /(ed|ing)$/.test(w)) ? w : stemToken(w)).join(" ");
   }
   function duplicateGroups(cards = getCards()) {
     const map = new Map();
@@ -287,7 +290,10 @@ window.VocabStore = (() => {
         const tags = (existing.source_tags || "").split(",").map((t) => t.trim()).filter(Boolean);
         if (!tags.includes(cleanTag)) tags.push(cleanTag);
         existing.source_tags = tags.join(", ");
-        if (item.handwritten_note && !existing.handwritten_note.includes(item.handwritten_note)) {
+        const noteMap = new Map((Array.isArray(existing.notes) ? existing.notes : []).map((n) => [String(n.id), n]));
+        (Array.isArray(item.notes) ? item.notes : []).forEach((n) => { if (n && n.id != null) noteMap.set(String(n.id), n); });
+        existing.notes = Array.from(noteMap.values());
+        if (item.handwritten_note && !String(existing.handwritten_note || "").includes(item.handwritten_note)) {
           existing.handwritten_note = [existing.handwritten_note, item.handwritten_note].filter(Boolean).join("；");
         }
         existing.original_sentence = existing.original_sentence || (item.original_sentence || "").trim();
@@ -455,10 +461,12 @@ window.VocabStore = (() => {
     }
   }
 
+  let lastNoteId = 0;
   async function saveNote({ image_url, source_tag, card_count }) {
     if (!image_url) return null;
+    lastNoteId = Math.max(Date.now(), lastNoteId + 1);
     const note = {
-      id: Date.now(),
+      id: lastNoteId,
       owner: notesKey,
       image_url,
       source_tag: (source_tag || "").trim() || "未分類",

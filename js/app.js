@@ -158,7 +158,7 @@ function startAiProgress(id, estSec, stages) {
     if (fill) fill.style.width = pct + "%";
     let stage = stages[0][1];
     for (const [at, text] of stages) if (elapsed / estSec >= at) stage = text;
-    if (label) label.textContent = `${noteText || stage + "…"} 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）`;
+    if (label) label.textContent = `${noteText || stage + "…"} 已等 ${Math.floor(elapsed)} 秒（約 ${pct}%）${elapsed>=25?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
   };
   el._aiTick = tick;
   tick();
@@ -173,7 +173,7 @@ function startAiProgress(id, estSec, stages) {
         const e1 = (t1 - t0) / 1000, e2 = (Date.now() - t1) / 1000;
         const pct = Math.min(90, 45 + Math.floor((e2 / (est2 || 15)) * 45));
         if (fill) fill.style.width = pct + "%";
-        if (label) label.textContent = `${noteText || text + "…"} 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）`;
+        if (label) label.textContent = `${noteText || text + "…"} 已等 ${Math.floor(e1 + e2)} 秒（約 ${pct}%）${e1+e2>=25?"，等比較久了，可能是 Google 塞車，可按取消改換模型":""}`;
       };
       el._aiTick = tick2;
       tick2();
@@ -405,7 +405,9 @@ async function handleImageSelected(file) {
 }
 
 async function handleImagesSelected(files) {
-  const list = Array.from(files || []).slice(0, 2);
+  const allFiles = Array.from(files || []);
+  if (allFiles.length > 2) showToast("一次最多 2 張，已取前 2 張");
+  const list = allFiles.slice(0, 2);
   if (!list.length) return;
   try {
     const compressedList = [];
@@ -439,6 +441,35 @@ function refreshExtractSummary() {
     + " 辨識可能多抓或漏抓，存入前請自己檢查，多抓的請手動移除。";
 }
 
+const DRAFT_KEY = "gsat_extract_draft_v1";
+let restoringDraft = false;
+function saveExtractDraft() {
+  if (restoringDraft) return;
+  try {
+    if (!state.extractedItems.length) return;
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      items: state.extractedItems, summaryBase: state.extractSummaryBase || "",
+      suspiciousUids: state.suspiciousUids || [], verifyDone: !!state.verifyDone,
+      savedAt: new Date().toISOString(),
+    }));
+  } catch (_) { /* 草稿存不了不擋使用 */ }
+}
+function clearExtractDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch (_) {} }
+function restoreExtractDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+    if (!d || !Array.isArray(d.items) || !d.items.length) return;
+    restoringDraft = true;
+    state.extractedItems = d.items;
+    state.extractSummaryBase = d.summaryBase || "已恢復上次未存的辨識結果，請檢查後存入單字庫：";
+    state.suspiciousUids = Array.isArray(d.suspiciousUids) ? d.suspiciousUids : [];
+    state.verifyDone = !!d.verifyDone;
+    renderExtractedItems();
+    refreshExtractSummary();
+    if (!$("extractSummary").textContent) $("extractSummary").textContent = state.extractSummaryBase;
+    showToast("已恢復上次未存的辨識結果");
+  } catch (_) {} finally { restoringDraft = false; }
+}
 function renderExtractedItems() {
   const list = $("extractedList");
   if (!state.extractedItems.length) {
@@ -451,6 +482,7 @@ function renderExtractedItems() {
   const selectedCount2 = state.extractedItems.filter((x) => x._selected !== false).length;
   $("selectedCountText").textContent = `已勾選 ${selectedCount2} 個單字／片語`;
   $("saveBar").classList.toggle("hidden", selectedCount2 === 0);
+  saveExtractDraft();
 }
 
 function extractItemHtml(item, idx) {
@@ -580,12 +612,14 @@ window.toggleExtractItem = (idx, checked) => {
 
 window.removeExtractItem = (idx) => {
   state.extractedItems.splice(idx, 1);
+  if (!state.extractedItems.length) clearExtractDraft();
   renderExtractedItems();
   refreshExtractSummary(); /* 位置重算，被移除的可疑字自動從提醒消失 */
 };
 
 window.updateExtractField = (idx, key, val) => {
   state.extractedItems[idx][key] = val;
+  saveExtractDraft();
   (state.extractedItems[idx]._edited ||= {})[key] = true;
 };
 
@@ -755,7 +789,7 @@ const isPerMinuteQuotaErr = (err) => err?.status === 429 && /PerMinute|per minut
 function renderModelUsage() {
   const el = $("modelUsage");
   if (!el) return;
-  const data = loadModelUsage("");
+  const data = loadModelUsage((localStorage.getItem("gsat_gemini_api_key") || "").trim());
   const lines = Object.entries(MODEL_INFO).map(([id, info]) => {
     const used = data.counts[id] || 0;
     const sent = data.sentCounts?.[id] || 0;
@@ -955,16 +989,52 @@ function emptyResponseError(body, modelName) {
     model: modelName,
   });
 }
+const DEBUG_LOG_KEY = "gsat_debug_log_v1";
+function loadDebugLog() { try { const a = JSON.parse(localStorage.getItem(DEBUG_LOG_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (_) { return []; } }
+function addDebugLog(entry) {
+  try {
+    const a = loadDebugLog();
+    a.unshift({ time: new Date().toLocaleString("zh-TW", { hour12: false }), ...entry });
+    localStorage.setItem(DEBUG_LOG_KEY, JSON.stringify(a.slice(0, 10)));
+  } catch (_) {}
+  renderDebugLog();
+}
+function debugLogText() {
+  const a = loadDebugLog();
+  return a.length ? a.map((e) => `${e.time}｜${modelLabel(e.model)}｜狀態 ${e.status ?? "-"}｜${e.ms ?? "-"}ms${e.error ? "｜" + String(e.error).slice(0, 150) : ""}`).join("\n") : "還沒有請求紀錄";
+}
+function renderDebugLog() { const el = $("debugLog"); if (el) el.textContent = debugLogText(); }
+async function checkKeyAndModels() {
+  const out = $("keyCheckResult");
+  const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
+  if (!apiKey) { if (out) out.textContent = "請先設定並儲存 Gemini API Key"; return; }
+  if (out) out.textContent = "檢查中…";
+  const t0 = Date.now();
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key=${encodeURIComponent(apiKey)}`);
+    const body = await parseGeminiBody(res);
+    if (!res.ok) throw tagAiError(new Error(body.error?.message || `HTTP ${res.status}`), { status: res.status, code: body.error?.status || "" });
+    const names = new Set((body.models || []).map((m) => String(m.name || "").replace(/^models\//, "")));
+    const lines = Object.keys(MODEL_INFO).map((id) => `${MODEL_INFO[id].label}：${names.has(id) ? "可用" : "清單裡沒有（可能沒開通）"}`);
+    if (out) out.textContent = "Key 可用。" + lines.join("；");
+    addDebugLog({ model: "gemini-3.5-flash-lite", status: res.status, ms: Date.now() - t0, error: "檢查 Key 與模型清單" });
+  } catch (e) {
+    const err = tagAiError(e, {});
+    if (out) out.textContent = "檢查失敗：" + friendlyGeminiError(err);
+    addDebugLog({ model: "gemini-3.5-flash-lite", status: err.status || "-", ms: Date.now() - t0, error: err.message });
+  }
+}
 async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite", opts = {}) {
   const schema = GEMINI_SCHEMAS[opts.schema || "extract"];
   const compat = getModelCompat(modelName);
   const cfg = { useSchema: !!schema && !compat.noSchema, useThinking: !!opts.thinkingLevel && !compat.noThinking };
   let lastErr = null;
-  /* 不設總時間上限：抓字/生成/補生成/補齊/核對都等模型跑完、回失敗或使用者取消 */
-  const timeoutMs = 0;
+  /* 原則不設總時間上限；只有核對傳入 20 秒獨立上限 */
+  const timeoutMs = opts.timeoutMs || 0;
   let configRetried = false;
   for (let attempt = 0; attempt < 4; attempt++) {
     let gRes, body;
+    const reqT0 = Date.now();
     try {
       countSentRequest(modelName, apiKey);
       gRes = await fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -981,8 +1051,10 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
       }, timeoutMs, modelName);
       body = await parseGeminiBody(gRes);
       noteGeminiResponse(modelName, apiKey, gRes, body);
+      addDebugLog({ model: modelName, status: gRes.status, ms: Date.now() - reqT0, error: gRes.ok ? "" : (body.error?.message || "") });
     } catch (e) {
       e = tagAiError(e, { model: modelName });
+      addDebugLog({ model: modelName, status: e.status || "-", ms: Date.now() - reqT0, error: e.message });
       lastErr = e;
       break;
     }
@@ -1020,7 +1092,8 @@ async function callGeminiJson(apiKey, parts, modelName = "gemini-3.5-flash-lite"
 async function callGeminiJsonStream(apiKey, parts, onItem) {
   const modelName = "gemini-3.5-flash-lite";
   const cfg = { useSchema: !getModelCompat(modelName).noSchema, useThinking: false };
-  const doFetch = () => { countSentRequest(modelName, apiKey); return fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
+  let streamT0 = Date.now();
+  const doFetch = () => { streamT0 = Date.now(); countSentRequest(modelName, apiKey); return fetchGemini(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1098,6 +1171,7 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
   };
   /* 串流讀完且有產出（或正常結束）才算成功 1 次 */
   const finish = () => {
+    addDebugLog({ model: modelName, status: res.status, ms: Date.now() - streamT0, error: "" });
     if (emitted > 0 || finishReason === "STOP") countModelRequest(modelName, apiKey);
     return { emitted, finishReason, skipped };
   };
@@ -1147,7 +1221,9 @@ async function callGeminiJsonStream(apiKey, parts, onItem) {
     return finish();
   } catch (e) {
     try { await reader.cancel(); } catch (_) {}
-    throw tagAiError(e, { model: e?.model || modelName });
+    const err = tagAiError(e, { model: e?.model || modelName });
+    addDebugLog({ model: modelName, status: err.status || res.status, ms: Date.now() - streamT0, error: err.message });
+    throw err;
   } finally {
     if (external && onAbort) external.removeEventListener("abort", onAbort);
   }
@@ -1199,7 +1275,7 @@ async function runSupplementGeneration() {
     refreshExtractSummary();
     showSupplementBar(true);
     progress.fail();
-    showToast(`還有 ${still.length} 張沒生成到，請按補生成`);
+    showToast(`還有 ${still.length} 張沒生成到，請按補生成，不要重按開始辨識`);
   } else {
     state.extractSummaryBase = ctx.summaryBaseClean;
     refreshExtractSummary();
@@ -1399,7 +1475,9 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     const failedSections = sectionResults.length - okSections.length;
     /* 去重正規化：carry...through 與 carry through 視為同一個；
        同一個字的變形也歸同一組（assigned/assign、licensed/license、cemented/cement、errands/errand） */
+    const ADJ_KEEP = new Set(["interested","interesting","bored","boring","tired","tiring","excited","exciting","surprised","surprising","amazed","amazing","annoyed","annoying","disappointed","disappointing","satisfied","satisfying","confused","confusing","embarrassed","embarrassing","frightened","frightening","worried","worrying","relaxed","relaxing","pleased","pleasing","shocked","shocking","depressed","depressing","exhausted","exhausting","fascinated","fascinating","terrified","terrifying","thrilled","thrilling","delighted","convincing","charming","demanding","promising","rewarding","striking","outstanding","overwhelmed","overwhelming","frustrated","frustrating"]);
     const stemWord = (w) => {
+      if (ADJ_KEEP.has(w)) return w; /* ed/ing 形容詞是獨立單字，不與原形/另一形容詞合併 */
       if (w.length <= 3 || ["news", "series", "species"].includes(w)) return w;
       let x = w;
       if (/ies$/.test(x) && x.length > 4) x = x.slice(0, -3) + "y";
@@ -1616,7 +1694,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
         ...(verifyCrops.length
           ? verifyCrops.map((data) => ({ inline_data: { mime_type: "image/jpeg", data } }))
           : state.currentImageDataUrls.map((u, i) => ({ inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: String(u || "").split(",")[1] || "" } }))),
-        ], "gemini-3.5-flash-lite", { schema: "verify" });
+        ], "gemini-3.5-flash-lite", { schema: "verify", timeoutMs: 20000 });
         const bad = Array.isArray(data?.suspicious) ? data.suspicious : [];
         const uids = [];
         for (const name of bad) {
@@ -1633,7 +1711,7 @@ break; /* 手選模型只用那個，失敗就停，不自動換 */
     state.extractSummaryBase = stage1.summary || "已完成辨識，請確認大考分級後存入單字庫：";
     refreshExtractSummary();
     progress.done();
-    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字，有沒生成到的，請按補生成` : `抓出 ${state.extractedItems.length} 個筆記單字`);
+    showToast(failedBatches ? `抓出 ${state.extractedItems.length} 個單字，抓字已完成，請按補生成，不要重按開始辨識` : `抓出 ${state.extractedItems.length} 個筆記單字`);
   } catch (err) {
     progress.fail();
     err = tagAiError(err, { model: err?.model || state.extractModel });
@@ -1681,6 +1759,7 @@ async function saveBatchCards() {
     updateStatsUI(data.stats);
     showToast(`已新增 ${data.created_count} 筆、合併重複 ${data.merged_count} 筆`);
     state.extractedItems = [];
+    clearExtractDraft();
     renderExtractedItems();
     state.suspiciousUids = [];
     state.verifyDone = false;
@@ -1742,13 +1821,18 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
       "gemini-3.5-flash-lite", { schema: "card", retryOnBadJson: true });
     const items = (data.items || []).map((item) => applyCeecLevel({ ...item, term: fixVerbBaseTerm(item.term, item.pos), _selected: true }));
     if (!items.length) throw new Error("生成不到這個單字，請檢查拼字");
-    state.currentImageDataUrl = "";
-    state.currentImageDataUrls = [];
-    state.extractedItems = items;
-    state.suspiciousUids = [];
-    state.verifyDone = false;
-    state.extractSummaryBase = "";
-    $("extractSummary").textContent = data.summary || "已生成，請確認大考分級後存入單字庫：";
+    const hadPhotoItems = state.extractedItems.length > 0;
+    if (!hadPhotoItems) { state.currentImageDataUrl = ""; state.currentImageDataUrls = []; }
+    const maxUid = state.extractedItems.reduce((m, x) => Math.max(m, Number(x._uid ?? -1)), -1);
+    items.forEach((it, i) => { it._uid = maxUid + 1 + i; });
+    state.extractedItems = [...state.extractedItems, ...items]; /* 不洗掉未存的拍照結果 */
+    state.supplementCtx = null;
+    showSupplementBar(false);
+    if (!hadPhotoItems) { state.suspiciousUids = []; state.verifyDone = false; state.extractSummaryBase = ""; }
+    $("extractSummary").textContent = hadPhotoItems
+      ? `已加入 ${items.length} 張手動生成卡片，原本 ${state.extractedItems.length - items.length} 張拍照結果保留，請檢查後存入單字庫：`
+      : (data.summary || "已生成，請確認大考分級後存入單字庫：");
+    state.extractSummaryBase = $("extractSummary").textContent;
     renderExtractedItems();
     switchTab("capture");
     input.value = "";
@@ -2475,6 +2559,13 @@ function bindEvents() {
 }
 
 bindEvents();
+renderDebugLog();
+$("copyDebugLogBtn")?.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(debugLogText()); showToast("除錯紀錄已複製"); }
+  catch (_) { showToast("複製失敗，請長按紀錄文字複製"); }
+});
+$("checkKeyBtn")?.addEventListener("click", checkKeyAndModels);
+restoreExtractDraft();
 
 function maybeShowSilentReminder() {
   if (localStorage.getItem("gsat_silent_reminder_shown")) return;
@@ -2505,6 +2596,7 @@ function initApiKeyGuide() {
     if (v.length < 20) return;
     localStorage.setItem("gsat_gemini_api_key", v);
     if (keyInput) keyInput.value = v;
+    renderModelUsage();
     guide.classList.add("hidden");
     showToast("API Key 已儲存，之後不會再跳這個頁面");
     maybeShowSilentReminder();
@@ -2765,6 +2857,19 @@ const CHANGELOG = [
     ],
     note: "注意：更新後請滑掉重開一次。抓字模型還是自己選，失敗不會自動換。",
   },
+  {
+    version: 24,
+    feature: true,
+    date: "2026-12-23",
+    time: "21:06",
+    summary: "辨識結果會存草稿，模型說明可查紀錄與 Key。",
+    items: [
+      "抓好的單字會自動存草稿：跳出再回來還在，不用重抓；存入單字庫後草稿會清掉。",
+      "拍照頁「模型說明」裡有最近 10 次請求紀錄可一鍵複製，也有「檢查 Key 與模型」按鈕，不耗生成額度。",
+      "形容詞不再誤合併、手動輸入不洗掉拍照結果、舊單字會掛上新原圖。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
 ];
 
 function initUpdateReminder() {
@@ -2867,6 +2972,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("saveStaticApiKeyBtn").addEventListener("click", () => {
       const v = (keyInput?.value || "").trim();
       localStorage.setItem("gsat_gemini_api_key", v);
+      renderModelUsage();
       showToast("Gemini API Key 已儲存於此瀏覽器");
       if (v) maybeShowSilentReminder();
     });
