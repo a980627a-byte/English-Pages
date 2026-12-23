@@ -547,12 +547,22 @@ function restoreExtractDraft() {
     if (!d || !Array.isArray(d.items) || !d.items.length) return;
     restoringDraft = true;
     state.extractedItems = d.items;
+    /* 補生成靠 _uid 對卡；舊草稿若缺 _uid 或重複，補齊唯一值再顯示按鈕 */
+    const seenUids = new Set();
+    let nextUid = state.extractedItems.reduce((m, x) => Math.max(m, Number(x?._uid ?? -1)), -1) + 1;
+    state.extractedItems.forEach((x) => {
+      if (x._uid == null || seenUids.has(x._uid)) x._uid = nextUid++;
+      seenUids.add(x._uid);
+    });
     state.extractSummaryBase = d.summaryBase || "已恢復上次未存的辨識結果，請檢查後存入單字庫：";
     state.suspiciousUids = Array.isArray(d.suspiciousUids) ? d.suspiciousUids : [];
     state.verifyDone = !!d.verifyDone;
     renderExtractedItems();
     refreshExtractSummary();
     if (!$("extractSummary").textContent) $("extractSummary").textContent = state.extractSummaryBase;
+    /* 草稿恢復也要補生成按鈕：有缺欄位的卡就重建 context 並顯示補生成列，
+       不能只剩「請按補生成」文字卻沒按鈕（supplementCtx 不存在草稿裡）。 */
+    ensureSupplementCtx();
     showToast("已恢復上次未存的辨識結果");
   } catch (_) {} finally { restoringDraft = false; }
 }
