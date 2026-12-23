@@ -1,6 +1,7 @@
 const state = {
   selectedBlob: null,
   selectedBlobs: [],
+  originalBlobs: [], // 未壓縮原圖，只給 Lite 切圖用
   currentImageDataUrls: [],
   selectedFileName: "",
   currentSourceTag: "歷屆學測",
@@ -469,6 +470,7 @@ async function handleImagesSelected(files) {
     const compressedList = [];
     for (const file of list) compressedList.push(await compressImage(file));
     state.selectedBlobs = compressedList.map((c) => c.blob);
+    state.originalBlobs = list;
     state.selectedBlob = state.selectedBlobs[0];
     state.selectedFileName = list.map((f) => f.name || "note.jpg").join("、");
     $("previewImg").src = compressedList[0].dataUrl;
@@ -550,6 +552,7 @@ function extractItemHtml(item, idx) {
             <span>#${idx + 1} ${escapeHtml(item.term || "新單字")}</span>
             ${strategyStampHtml(item.ceec_level, item.study_strategy, item.ceec_level_source)}
             ${item.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
+            ${item._localOnly ? `<span class="stamp">局部出現，請確認</span>` : ""}
             ${item._pending ? `<span class="stamp">生成中…</span>` : ""}
             ${item._genError ? `<span class="stamp">生成失敗：${escapeHtml(item._genError)}</span>` : ""}
           </label>
@@ -687,32 +690,40 @@ window.updatePosPhonetic = (idx, val) => {
   state.extractedItems[idx].phonetic = parts.slice(1).join(" ");
 };
 
-/* 把一張照片切成上/中/下三個重疊區塊，放大並加強對比與飽和度，讓紅筆與螢光筆標記更明顯 */
-async function cropImageSections(dataUrl) {
-  const img = await new Promise((resolve, reject) => {
-    const im = new Image();
-    im.addEventListener("load", () => resolve(im));
-    im.addEventListener("error", reject);
-    im.src = dataUrl;
-  });
-  const W = img.naturalWidth || img.width;
-  const H = img.naturalHeight || img.height;
-  if (!W || !H) return [String(dataUrl || "").split(",")[1] || ""];
-  const starts = [0, 0.3, 0.6];
-  const sections = [];
-  for (const start of starts) {
-    const sy = Math.floor(H * start);
-    const sh = Math.min(H - sy, Math.ceil(H * 0.42));
-    const scale = Math.min(2, Math.max(1, 1800 / W));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(W * scale);
-    canvas.height = Math.round(sh * scale);
-    const ctx = canvas.getContext("2d");
-    try { ctx.filter = "contrast(1.25) saturate(1.7) brightness(1.02)"; } catch (_) {}
-    ctx.drawImage(img, 0, sy, W, sh, 0, 0, canvas.width, canvas.height);
-    sections.push(canvas.toDataURL("image/jpeg", 0.92).split(",")[1] || "");
+/* Lite 切圖：直接從未壓縮原圖裁上半/下半大重疊，原色不加重濾鏡 */
+const CROP_USE_FILTER = false;
+async function cropImageSections(source) {
+  const objectUrl = source instanceof Blob ? URL.createObjectURL(source) : "";
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.addEventListener("load", () => resolve(im));
+      im.addEventListener("error", reject);
+      im.src = objectUrl || source;
+    });
+    const W = img.naturalWidth || img.width;
+    const H = img.naturalHeight || img.height;
+    if (!W || !H) return [];
+    const ranges = [[0, 0.6], [0.4, 1]];
+    const sections = [];
+    for (const [from, to] of ranges) {
+      const sy = Math.floor(H * from);
+      const sh = Math.max(1, Math.ceil(H * to) - sy);
+      const scale = W > 1800 ? 1800 / W : Math.min(1.5, 1200 / W);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(W * scale));
+      canvas.height = Math.max(1, Math.round(sh * scale));
+      const ctx = canvas.getContext("2d");
+      if (CROP_USE_FILTER) {
+        try { ctx.filter = "contrast(1.1) saturate(1.2)"; } catch (_) {}
+      }
+      ctx.drawImage(img, 0, sy, W, sh, 0, 0, canvas.width, canvas.height);
+      sections.push(canvas.toDataURL("image/jpeg", 0.92).split(",")[1] || "");
+    }
+    return sections;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
-  return sections;
 }
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1467,10 +1478,10 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
     /* 第一段抓字：只用使用者手選的模型，失敗就停，不自動換。
-       選 Gemini 3.5 Flash Lite 時用三段切圖＋整張管線。 */
+       選 Gemini 3.5 Flash Lite 時用原圖上半/下半切圖＋整張管線。 */
     const chosenModel = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(state.extractModel) ? state.extractModel : "gemini-4-hydrogen";
     const wantLite = chosenModel === "gemini-3.5-flash-lite";
-    const verifyCrops = []; /* 放大切圖留給核對用，標記看得更清楚（只有 Lite 才切圖） */
+    const verifyCrops = []; /* 原色切圖留給核對用（只有 Lite 才切圖） */
     const photoGroups = [];
     for (let i = 0; i < state.currentImageDataUrls.length; i++) {
       const wholeData = String(state.currentImageDataUrls[i] || "").split(",")[1] || "";
@@ -1479,26 +1490,26 @@ ${jsonTail}`;
       let sections = [];
       if (wantLite) {
         try {
-          sections = await cropImageSections(state.currentImageDataUrls[i]);
+          sections = await cropImageSections(state.originalBlobs?.[i] || rawBlobs[i]);
         } catch (e) {
           sections = [wholeData];
         }
         sections.forEach((data) => { if (data) verifyCrops.push(data); });
       }
       if (wantLite && wholeData) {
-        liteJobs.push(() => callGeminiJson(apiKey, [
+        liteJobs.push(async () => ({ ...(await callGeminiJson(apiKey, [
           { text: `這是${whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
-        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) }));
+        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) })), _fromWhole: true }));
       }
       sections.forEach((data, si) => {
         if (!data) return;
         const where = rawBlobs.length > 1 ? `第 ${i + 1} 張照片的` : "";
-        const part = sections.length > 1 ? `這是${where}${["上", "中", "下"][si] || ""}段區塊（與相鄰區塊有重疊），只抓這個區塊裡看得到的${wordListMode ? "英文單字" : "標記"}。\n` : "";
-        liteJobs.push(() => callGeminiJson(apiKey, [
+        const part = sections.length > 1 ? `這是${where}${["上半", "下半"][si] || ""}區塊（與另一區塊有重疊），只抓這個區塊裡看得到的${wordListMode ? "英文單字" : "標記"}。\n` : "";
+        liteJobs.push(async () => ({ ...(await callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
-        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) }));
+        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) })), _fromWhole: false }));
       });
       photoGroups.push({
         wholeData,
@@ -1619,33 +1630,41 @@ ${jsonTail}`;
     const stage1 = { summary: "", items: [] };
     const seenTerms = new Map();
     for (const r of okSections) {
+      const fromWhole = !!r.value._fromWhole;
+      const countedInSection = new Set();
       for (let x of (r.value.items || [])) {
         if (!x || !String(x.term || "").trim()) continue;
         x = { ...x, context_original: cleanContextOriginal(x.context_original, x.term) };
         const key = normTermKey(x.term);
         if (!key) continue;
-        const richness = String(x.meaning_hint || "").length + String(x.context_original || "").length;
         const form = displayTerm(x.term);
         if (!seenTerms.has(key)) {
           seenTerms.set(key, stage1.items.length);
-          stage1.items.push({ ...x, term: form, variants: [form] });
+          countedInSection.add(key);
+          stage1.items.push({ ...x, term: form, variants: [form], hitCount: 1, fromWhole,
+            _wholeContext: fromWhole ? x.context_original || "" : "",
+            _wholeMeaning: fromWhole ? x.meaning_hint || "" : "" });
         } else {
           const idx = seenTerms.get(key);
           const prev = stage1.items[idx];
-          const prevRichness = String(prev.meaning_hint || "").length + String(prev.context_original || "").length;
           const variants = prev.variants || [prev.term];
           if (!variants.some((v) => v.toLowerCase() === form.toLowerCase())) variants.push(form);
-          /* 暫定顯示：帶 ... 的片語型態優先，否則最短的（接近原形）；最終用哪個形由第二段依原句判斷 */
           const dotted = variants.find((v) => v.includes("..."));
           const keepTerm = dotted || [...variants].sort((a, b) => a.length - b.length)[0];
-          const richer = richness > prevRichness ? x : prev;
+          const wholeContext = prev._wholeContext || (fromWhole ? x.context_original || "" : "");
+          const wholeMeaning = prev._wholeMeaning || (fromWhole ? x.meaning_hint || "" : "");
           stage1.items[idx] = {
-            ...richer,
+            ...prev,
             term: keepTerm,
             variants,
-            meaning_hint: richer.meaning_hint || prev.meaning_hint || x.meaning_hint || "",
-            context_original: richer.context_original || prev.context_original || x.context_original || "",
+            hitCount: (prev.hitCount || 1) + (countedInSection.has(key) ? 0 : 1),
+            fromWhole: !!prev.fromWhole || fromWhole,
+            _wholeContext: wholeContext,
+            _wholeMeaning: wholeMeaning,
+            meaning_hint: wholeMeaning || prev.meaning_hint || x.meaning_hint || "",
+            context_original: wholeContext || prev.context_original || x.context_original || "",
           };
+          countedInSection.add(key);
         }
       }
     }
@@ -1663,7 +1682,8 @@ ${jsonTail}`;
     }
 
     /* 第一段完成：先把全部單字列出來，第二段逐批把內容填進去 */
-    state.extractedItems = terms.map((t, ti) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", original_sentence: t.context_original || "", _selected: true, _pending: true, _uid: ti }));
+    state.extractedItems = terms.map((t, ti) => applyCeecLevel({ term: t.term, meaning_zh: t.meaning_hint || "", original_sentence: t.context_original || "", _selected: true, _pending: true, _uid: ti, _localOnly: wantLite && !t.fromWhole && t.hitCount === 1 }));
+    terms.forEach((t) => { delete t.hitCount; delete t.fromWhole; delete t._wholeContext; delete t._wholeMeaning; });
     $("extractSummary").textContent = `已抓到 ${terms.length} 個單字（${extractModelLabel} 抓字），卡片內容生成中…`;
     renderExtractedItems();
 
@@ -1850,10 +1870,11 @@ async function saveBatchCards() {
         card_count: selected.length,
       }));
     }
-    const itemsWithNotes = selected.map((it) => applyCeecLevel(it)).map((it) => ({
-      ...it,
-      notes: savedNotes,
-    }));
+    const itemsWithNotes = selected.map((it) => applyCeecLevel(it)).map((it) => {
+      const clean = { ...it, notes: savedNotes };
+      for (const key of Object.keys(clean)) if (key.startsWith("_")) delete clean[key];
+      return clean;
+    });
     const data = VocabStore.saveBatch(itemsWithNotes, tag);
     state.currentImageDataUrl = "";
     state.currentImageDataUrls = [];
@@ -2983,6 +3004,18 @@ const CHANGELOG = [
       "生成和 Lite 抓字改逐批排隊送出，比較不撞每分鐘上限。",
     ],
     note: "注意：更新後請滑掉重開一次。抓字模型還是自己選，不會自動換。",
+  },
+  {
+    version: 26,
+    feature: true,
+    date: "2026-12-23",
+    time: "21:40",
+    summary: "Lite 辨識更清楚，局部出現的字會提醒確認。",
+    items: [
+      "選 Gemini 3.5 Flash Lite 時，改用原圖切上半／下半辨識，顏色不加重，紅筆和鉛筆比較不會混。",
+      "只在局部切圖出現、整張沒看到的字，會標「局部出現，請確認」，不會自動刪掉。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
   },
 ];
 
