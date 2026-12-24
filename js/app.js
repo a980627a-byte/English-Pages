@@ -3279,7 +3279,7 @@ const CHANGELOG = [
   {
     version: 29,
     date: "2026-12-24",
-    time: "09:03",
+    time: "09:02",
     summary: "動詞原形改由 AI 逐張檢查，舊卡請按補齊舊卡。",
     must: "請按一次「補齊舊卡」。",
     items: [
