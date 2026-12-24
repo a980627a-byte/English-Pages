@@ -3324,7 +3324,7 @@ const CHANGELOG = [
     version: 30,
     feature: true,
     date: "2026-12-24",
-    time: "09:42",
+    time: "09:44",
     summary: "字庫新增『已合併』篩選。",
     items: [
       "到字庫按『已合併』，只看出現 2 次以上、已合成一張的單字，次數多的排前面。",
