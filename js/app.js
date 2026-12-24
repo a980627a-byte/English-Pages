@@ -2240,9 +2240,13 @@ function backfillNeeds(card) {
   if (!String(card.cloze_sentence || "").trim()) needs.push("cloze_sentence");
   const confMissing = VocabStore.parseConfusable(card.confusable_words).filter((e) => !e.example);
   if (confMissing.length) needs.push("confusable_examples");
-  /* v2：舊版已檢查過的變化形（toning、eliminates）再檢查一次，
-     還原原形後若已有原形卡就自動合併；檢查完不用改的記 v2，之後不再重送 */
-  if (/(^|[^a-z])v\./.test(String(card.pos || "").toLowerCase()) && looksInflectedVerb(card.term)
+  /* 動詞原形全部給 AI 判斷，不先用本機規則／不規則表篩：
+     rose、fell 這種表裡沒有的變化形以前掃不到、根本送不到 AI。
+     沒檢查過的動詞卡（詞性缺失的也算，AI 會一併判斷詞性）都加 term_base，
+     AI 依原文判斷、還原後若已有原形卡就自動合併；
+     檢查完記 v2，之後不再重送。 */
+  const posText = String(card.pos || "").trim().toLowerCase();
+  if ((!posText || /(^|[^a-z])v\./.test(posText))
       && String(card.backfill_term_base_checked || "") !== `v2:${card.term || ""}`) needs.push("term_base");
   return needs;
 }
@@ -2328,7 +2332,11 @@ function mergeBackfill(card, gen) {
     } else {
       const dup = VocabStore.getCards().find((c) => Number(c.id) !== Number(card.id)
         && String(c.term || "").trim().toLowerCase() === baseTerm.toLowerCase());
-      if (!dup) { patch.term = baseTerm; patch._term_base = true; }
+      if (!dup) {
+        patch.term = baseTerm; patch._term_base = true;
+        /* 改名後直接記已檢查，免得下次補齊因 term 變了又重送一次 */
+        patch.backfill_term_base_checked = `v2:${baseTerm}`;
+      }
       else {
         /* 先還原原形；已有原形卡就自動合併，變化形卡移除 */
         mergeDuplicate = { keepId: Number(dup.id), baseTerm, fromTerm: String(card.term || "") };
@@ -2643,7 +2651,7 @@ function renderLibrary(cards, dupById = new Map(), listId = "libraryList") {
           ${dupById.has(Number(c.id)) ? `<span class="stamp stamp-duplicate">重複 ×${dupById.get(Number(c.id)).cards.length}</span>` : ""}
           ${strategyStampHtml(c.ceec_level, c.study_strategy, c.ceec_level_source)}
           ${c.is_essay_vocab ? `<span class="stamp stamp-essay">作文可用</span>` : ""}
-          ${(c.pending_backfill || backfillNeeds(c).length) ? `<span class="stamp">待補</span>` : ""}
+          ${(c.pending_backfill || backfillNeeds(c).some((f) => f !== "term_base")) ? `<span class="stamp">待補</span>` : ""}
           <span class="stamp ${c.last_rating ? `rate-${c.last_rating}` : "stamp-neutral"}">${escapeHtml(
             { 1: "熟悉度：忘記", 2: "熟悉度：模糊", 3: "熟悉度：記得", 4: "熟悉度：超熟" }[c.last_rating] || "尚未標記"
           )}</span>
@@ -3267,6 +3275,17 @@ const CHANGELOG = [
       "辨識結果上方有「清除全部」：按了先確認，只清還沒存入字庫的這批卡和草稿，字庫裡已存的不會被刪。",
     ],
     note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 29,
+    date: "2026-12-24",
+    time: "09:03",
+    summary: "動詞原形改由 AI 逐張檢查，舊卡請按補齊舊卡。",
+    must: "請按一次「補齊舊卡」。",
+    items: [
+      "補齊舊卡不再先用程式篩：沒檢查過的動詞卡全部給 AI 依原文判斷原形，rose→rise 這種不規則變化也查得到；檢查過的之後不再重送。",
+    ],
+    note: "注意：第一次按補齊舊卡請求會比較多。更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
 ];
 
