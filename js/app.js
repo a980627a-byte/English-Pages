@@ -1702,7 +1702,7 @@ ${jsonTail}`;
         liteJobs.push(async () => ({ ...(await callGeminiJson(apiKey, [
           { text: `這是${whereWhole}整張照片，抓整張所有${wordListMode ? "英文單字" : "標記"}。\n` + stage1Prompt },
           { inline_data: { mime_type: rawBlobs[i].type || "image/jpeg", data: wholeData } },
-        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) })), _fromWhole: true }));
+        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) })), _fromWhole: true, _photoIndex: i }));
       }
       sections.forEach((data, si) => {
         if (!data) return;
@@ -1711,7 +1711,7 @@ ${jsonTail}`;
         liteJobs.push(async () => ({ ...(await callGeminiJson(apiKey, [
           { text: part + stage1Prompt },
           { inline_data: { mime_type: "image/jpeg", data } },
-        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) })), _fromWhole: false }));
+        ], "gemini-3.5-flash-lite", { onStatus: (t) => progress.note(t) })), _fromWhole: false, _photoIndex: i }));
       });
       photoGroups.push({
         wholeData,
@@ -1830,32 +1830,57 @@ ${jsonTail}`;
       return t;
     };
     const stage1 = { summary: "", items: [] };
-    const seenTerms = new Map();
+    const seenTerms = new Map(); /* key -> item；切圖新字插入會移動位置，不能存 index */
+    const anchorPhotoByKey = new Map(); /* key -> 首次出現／插入的照片；上一張的同名重複字不當這一張的錨點 */
     for (const r of okSections) {
       const fromWhole = !!r.value._fromWhole;
+      const photoIndex = Number.isInteger(r.value._photoIndex) ? r.value._photoIndex : -1;
+      const isLiteCrop = wantLite && !fromWhole;
       const countedInSection = new Set();
+      const entries = [];
       for (let x of (r.value.items || [])) {
         if (!x || !String(x.term || "").trim()) continue;
         x = { ...x, context_original: cleanContextOriginal(x.context_original, x.term) };
         const key = normTermKey(x.term);
         if (!key) continue;
         const form = normalizeTermCase(displayTerm(x.term), x.context_original, x.meaning_hint);
+        entries.push({ x, key, form });
+      }
+      let lastAnchorKey = "";
+      entries.forEach(({ x, key, form }, entryIndex) => {
         if (!seenTerms.has(key)) {
-          seenTerms.set(key, stage1.items.length);
-          countedInSection.add(key);
-          stage1.items.push({ ...x, term: form, variants: [form], hitCount: 1, fromWhole,
+          const item = { ...x, term: form, variants: [form], hitCount: 1, fromWhole,
             _wholeContext: fromWhole ? x.context_original || "" : "",
-            _wholeMeaning: fromWhole ? x.meaning_hint || "" : "" });
+            _wholeMeaning: fromWhole ? x.meaning_hint || "" : "" };
+          /* 整張／強模型維持 append 當順序骨架；Lite 切圖新字依同照片前後錨點插入，
+             讓「局部出現，請確認」的字照照片順序穿插，不全擠在最後。 */
+          let insertAt = stage1.items.length;
+          if (isLiteCrop && lastAnchorKey && seenTerms.has(lastAnchorKey)) {
+            const anchorIdx = stage1.items.indexOf(seenTerms.get(lastAnchorKey));
+            if (anchorIdx >= 0) insertAt = anchorIdx + 1;
+          } else if (isLiteCrop) {
+            const nextAnchor = entries.slice(entryIndex + 1)
+              .find((e) => seenTerms.has(e.key) && anchorPhotoByKey.get(e.key) === photoIndex);
+            if (nextAnchor) {
+              const anchorIdx = stage1.items.indexOf(seenTerms.get(nextAnchor.key));
+              if (anchorIdx >= 0) insertAt = anchorIdx;
+            }
+          }
+          stage1.items.splice(insertAt, 0, item);
+          seenTerms.set(key, item);
+          anchorPhotoByKey.set(key, photoIndex);
+          countedInSection.add(key);
+          lastAnchorKey = key;
         } else {
-          const idx = seenTerms.get(key);
-          const prev = stage1.items[idx];
+          const prev = seenTerms.get(key);
+          const idx = stage1.items.indexOf(prev);
           const variants = prev.variants || [prev.term];
           if (!variants.some((v) => v.toLowerCase() === form.toLowerCase())) variants.push(form);
           const dotted = variants.find((v) => v.includes("..."));
           const keepTerm = dotted || [...variants].sort((a, b) => a.length - b.length)[0];
           const wholeContext = prev._wholeContext || (fromWhole ? x.context_original || "" : "");
           const wholeMeaning = prev._wholeMeaning || (fromWhole ? x.meaning_hint || "" : "");
-          stage1.items[idx] = {
+          const merged = {
             ...prev,
             term: keepTerm,
             variants,
@@ -1866,9 +1891,12 @@ ${jsonTail}`;
             meaning_hint: wholeMeaning || prev.meaning_hint || x.meaning_hint || "",
             context_original: wholeContext || prev.context_original || x.context_original || "",
           };
+          stage1.items[idx] = merged;
+          seenTerms.set(key, merged);
           countedInSection.add(key);
+          if (anchorPhotoByKey.get(key) === photoIndex) lastAnchorKey = key;
         }
-      }
+      });
     }
     stage1.summary = stage1.items.length
       ? `共辨識出 ${stage1.items.length} 個單字（${extractModelLabel} 抓字），請確認大考分級後存入單字庫：` + failureNote + (failedSections ? `（${failedSections} 個區塊辨識失敗，結果可能不完整）` : "")
