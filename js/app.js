@@ -11,7 +11,7 @@ const state = {
   extractSummaryBase: "",
   supplementCtx: null, // 辨識後補生成用（terms/規則/填卡函式），按「補生成」才跑
   captureMode: "correction", // correction=訂正辨識, wordlist=單字清單辨識
-  extractModel: "gemini-4-hydrogen", // 手動選擇的抓字模型 id
+  extractModel: "gemini-3.5-flash-lite", // 手動選擇的抓字模型 id
   libraryFilter: "all",
   libraryCardsMap: new Map(),
   notesMap: new Map(),
@@ -837,7 +837,7 @@ const GEMINI_SCHEMAS = {
 const MODEL_INFO = {
   "gemini-4-hydrogen": { label: "Gemini 4 Hydrogen", short: "Hydrogen", strength: "最準", dailyLimit: 20 },
   "gemini-3.8-flash": { label: "Gemini 3.8 Flash", short: "3.8 Flash", strength: "次準", dailyLimit: 20 },
-  "gemini-3.5-flash-lite": { label: "Gemini 3.5 Flash Lite", short: "Lite", strength: "額度最多（生成也用它）", dailyLimit: 500 },
+  "gemini-3.5-flash-lite": { label: "Gemini 3.5 Flash Lite", short: "Lite", strength: "最穩定、最快、額度最多（生成也用它）", dailyLimit: 500 },
 };
 const modelLabel = (id) => MODEL_INFO[id]?.label || id || "AI";
 /* Safari 的原生錯誤（DOMException 等）不能加自訂欄位，直接賦值會丟
@@ -1681,7 +1681,7 @@ ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁�
 ${jsonTail}`;
     /* 第一段抓字：只用使用者手選的模型，失敗就停，不自動換。
        選 Gemini 3.5 Flash Lite 時用原圖上半/下半切圖＋整張管線。 */
-    const chosenModel = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(state.extractModel) ? state.extractModel : "gemini-4-hydrogen";
+    const chosenModel = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(state.extractModel) ? state.extractModel : "gemini-3.5-flash-lite";
     const wantLite = chosenModel === "gemini-3.5-flash-lite";
     const verifyCrops = []; /* 原色切圖留給核對用（只有 Lite 才切圖） */
     const photoGroups = [];
@@ -2899,7 +2899,7 @@ function bindEvents() {
   $("modeCorrectionBtn")?.addEventListener("click", () => setCaptureMode("correction"));
   $("modeWordListBtn")?.addEventListener("click", () => setCaptureMode("wordlist"));
   const setExtractModel = (model) => {
-    if (!["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(model)) model = "gemini-4-hydrogen"; /* 舊的自動改預設 Hydrogen */
+    if (!["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"].includes(model)) model = "gemini-3.5-flash-lite"; /* 無效／舊的自動改預設 Lite */
     state.extractModel = model;
     try { localStorage.setItem("gsat_extract_model", model); } catch (e) { /* ignore */ }
     document.querySelectorAll(".model-choice").forEach((b) => b.classList.toggle("active", b.dataset.model === model));
@@ -2910,7 +2910,16 @@ function bindEvents() {
   document.querySelectorAll(".model-choice").forEach((btn) => {
     btn.addEventListener("click", () => setExtractModel(btn.dataset.model));
   });
-  setExtractModel(localStorage.getItem("gsat_extract_model") || "gemini-4-hydrogen");
+  /* 全部人一次性改預設 Lite：第一次載入新版先切 Lite，之後自己改選會記住 */
+  let initialExtractModel = "gemini-3.5-flash-lite";
+  try {
+    if (localStorage.getItem("gsat_extract_model_default_lite_v1")) {
+      initialExtractModel = localStorage.getItem("gsat_extract_model") || "gemini-3.5-flash-lite";
+    } else {
+      localStorage.setItem("gsat_extract_model_default_lite_v1", "1");
+    }
+  } catch (e) { /* localStorage 不可用就用預設 Lite */ }
+  setExtractModel(initialExtractModel);
   $("extractBtn").addEventListener("click", runExtraction);
   $("supplementBtn")?.addEventListener("click", runSupplementGeneration);
   $("clearAllBtn")?.addEventListener("click", clearAllExtractedItems);
@@ -3147,7 +3156,7 @@ const CHANGELOG = [
     time: "16:17",
     summary: "拍照可選抓字模型、看今日次數，失敗會寫原因。",
     items: [
-      "拍照頁可以自己選抓字模型：Gemini 4 Hydrogen 最準、Gemini 3.8 Flash 次準、Gemini 3.5 Flash Lite 額度最多。只用選的那個，失敗就停、不會自動換。",
+      "拍照頁可以自己選抓字模型：Gemini 4 Hydrogen 最準、Gemini 3.8 Flash 次準、Gemini 3.5 Flash Lite 最穩定、最快、額度最多。只用選的那個，失敗就停、不會自動換。",
       "拍照頁會顯示每個模型今天已用幾次、免費上限和還剩幾次（Hydrogen／3.8 各 20 次、Lite 500 次，抓字和生成都算；是手機自己算的估算）。",
       "辨識失敗不再只寫「額度不足或失敗」：會寫明哪個模型、為什麼失敗（額度用完、Key 錯誤、模型沒開通、網路等）和下一步怎麼做；Key 錯誤會立刻停，不再浪費其他模型額度。",
     ],
@@ -3328,6 +3337,18 @@ const CHANGELOG = [
     summary: "字庫新增『已合併』篩選。",
     items: [
       "到字庫按『已合併』，只看出現 2 次以上、已合成一張的單字，次數多的排前面。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 31,
+    feature: true,
+    date: "2026-12-24",
+    time: "12:00",
+    summary: "預設改用 Gemini 3.5 Flash Lite，最穩定、最快。",
+    must: "辨識完請自己再檢查一次有沒有多抓或漏抓。",
+    items: [
+      "更新後抓字模型會先改成 Gemini 3.5 Flash Lite，之後自己改選其他模型會記住。",
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
