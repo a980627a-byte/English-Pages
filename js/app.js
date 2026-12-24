@@ -1436,9 +1436,28 @@ const goodMeaningZh = (value, card) => {
 };
 const meaningMissing = (card) => !card?._edited?.meaning_zh
   && (!String(card?.meaning_zh || "").trim() || isBadMeaningZh(card?.meaning_zh, card));
+/* 詞性合理性檢查：AI 偶爾把整張卡塞進 pos（v./n. 統治 / 音標：... / 例句：...），
+   字庫小字與測驗選項（中文意思＋詞性）會變一整坨。壞詞性不存、當缺詞性；
+   使用者手改過的豁免。正常詞性 v.／n.／adj.／v./n.／phr. v. 都很短，不會誤殺。 */
+function isBadPos(value, card) {
+  if (card?._edited?.pos) return false;
+  const s = String(value || "").trim();
+  if (!s) return false; /* 空白是缺失，不是壞掉 */
+  return s.length > 30
+    || /aux\._prep_/i.test(s)
+    || /[A-Za-z]{2,}\._[A-Za-z]+_/.test(s)
+    || /(?:^|[\s/；;])(?:音標|例句|搭配詞|克漏字|原文)\s*[:：]/.test(s);
+}
+const goodPos = (value, card) => {
+  const s = String(value || "").trim();
+  return s && !isBadPos(s, card) ? s : "";
+};
+const posMissing = (card) => !card?._edited?.pos
+  && (!String(card?.pos || "").trim() || isBadPos(card?.pos, card));
 const SUPPLEMENT_REQUIRED = ["pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"];
 const supplementMissingFields = (card) => !card ? [...SUPPLEMENT_REQUIRED]
   : SUPPLEMENT_REQUIRED.filter((k) => k === "meaning_zh" ? meaningMissing(card)
+    : k === "pos" ? posMissing(card)
     : !card._edited?.[k] && !String(card[k] || "").trim());
 /* 補生成最小輸入：只送單字、原句錨點、已有詞性/中文與缺欄位，不送整張卡 */
 function supplementMinimalInput(t, card, missing) {
@@ -1447,7 +1466,8 @@ function supplementMinimalInput(t, card, missing) {
   if (original) input.context_original = original;
   const hint = goodMeaningZh(t.meaning_hint || "");
   if (hint && hint !== card?.meaning_zh) input.meaning_hint = hint;
-  if (card?.pos && !missing.includes("pos")) input.pos = card.pos;
+  const keptPos = goodPos(card?.pos || "", card);
+  if (keptPos && !missing.includes("pos")) input.pos = keptPos;
   const goodMeaning = goodMeaningZh(card?.meaning_zh || "", card);
   if (goodMeaning && !missing.includes("meaning_zh")) input.meaning_zh = goodMeaning;
   return input;
@@ -1485,11 +1505,13 @@ function ensureSupplementCtx() {
       const genMeaning = goodMeaningZh(gen.meaning_zh, cur);
       const keptMeaning = cur._edited?.meaning_zh ? cur.meaning_zh
         : (genMeaning || goodMeaningZh(cur.meaning_zh, cur));
-      const merged = { ...cur, ...gen, meaning_zh: keptMeaning, term: cur._edited?.term ? cur.term
-        : normalizeTermCase(displayTerm(fixVerbBaseTerm(gen.term || cur.term, gen.pos || cur.pos)), cur.original_sentence, keptMeaning),
+      const keptPos = cur._edited?.pos ? cur.pos
+        : (goodPos(gen.pos, cur) || goodPos(cur.pos, cur));
+      const merged = { ...cur, ...gen, pos: keptPos, meaning_zh: keptMeaning, term: cur._edited?.term ? cur.term
+        : normalizeTermCase(displayTerm(fixVerbBaseTerm(gen.term || cur.term, keptPos)), cur.original_sentence, keptMeaning),
         _selected: cur._selected, _uid: cur._uid, _edited: cur._edited, _pending: false };
       for (const key of Object.keys(cur)) {
-        if (key.startsWith("_") || key === "term" || key === "meaning_zh") continue;
+        if (key.startsWith("_") || key === "term" || key === "meaning_zh" || key === "pos") continue;
         if (String(cur[key] ?? "").trim()) merged[key] = cur[key];
       }
       for (const key of Object.keys(cur._edited || {})) merged[key] = cur[key];
@@ -1546,6 +1568,7 @@ async function runSupplementGeneration() {
   progress.phase(`補生成 ${missing.length} 張卡片中`, 15);
   let reason = "";
   const badMeaningTerms = [];
+  const badPosTerms = [];
   /* 待補卡（還沒進字庫）就是這次範圍；先本機拆原文／例句，不送 AI */
   const cards = missing.map((t) => state.extractedItems.find((x) => x._uid === t._uid)
     || state.extractedItems.find((x) => normTermKey(x.term) === normTermKey(t.term)
@@ -1581,6 +1604,10 @@ async function runSupplementGeneration() {
             && String(gen.meaning_zh || "").trim() && isBadMeaningZh(gen.meaning_zh, card)) {
             badMeaningTerms.push(card.term);
           }
+          if (backfillNeeds(card).includes("pos")
+            && String(gen.pos || "").trim() && isBadPos(gen.pos, card)) {
+            badPosTerms.push(card.term);
+          }
           const merged = mergeBackfill(card, gen);
           for (const [k, v] of Object.entries(merged.patch)) {
             if (k.startsWith("_")) continue;
@@ -1602,8 +1629,11 @@ async function runSupplementGeneration() {
   }
   const still = ctx.missingTerms();
   if (still.length) {
-    if (badMeaningTerms.length) {
-      reason = `AI 回傳的中文意思異常，已擋下（${[...new Set(badMeaningTerms)].join("、")}）`;
+    const badParts = [];
+    if (badMeaningTerms.length) badParts.push(`AI 回傳的中文意思異常，已擋下（${[...new Set(badMeaningTerms)].join("、")}）`);
+    if (badPosTerms.length) badParts.push(`AI 回傳的詞性異常，已擋下（${[...new Set(badPosTerms)].join("、")}）`);
+    if (badParts.length) {
+      reason = badParts.join("；");
     } else if (!reason) reason = "AI 漏回這幾張";
     ctx.markMissing(reason);
     state.extractSummaryBase = ctx.summaryBaseClean
@@ -1965,8 +1995,10 @@ ${jsonTail}`;
     const REQUIRED_CARD_FIELDS = ["pos", "meaning_zh", "example_sentence", "cloze_sentence", "collocations"];
     const cardMissingFields = (card) => !card ? [...REQUIRED_CARD_FIELDS]
       : REQUIRED_CARD_FIELDS.filter((k) => k === "meaning_zh" ? meaningMissing(card)
+        : k === "pos" ? posMissing(card)
         : !card._edited?.[k] && !String(card[k] || "").trim());
     const badMeaningTerms = [];
+    const badPosTerms = [];
     const fillOne = (gen) => {
       const genKey = normTermKey(gen.term);
       const idx = state.extractedItems.findIndex((x) => (x._pending || cardMissingFields(x).length)
@@ -1978,17 +2010,22 @@ ${jsonTail}`;
       if (String(gen.meaning_zh || "").trim() && isBadMeaningZh(gen.meaning_zh, cur)) {
         badMeaningTerms.push(cur.term);
       }
+      if (String(gen.pos || "").trim() && isBadPos(gen.pos, cur)) {
+        badPosTerms.push(cur.term);
+      }
       const genMeaning = goodMeaningZh(gen.meaning_zh, cur);
       const keptMeaning = cur._edited?.meaning_zh ? cur.meaning_zh
         : (genMeaning || goodMeaningZh(cur.meaning_zh, cur)
           || goodMeaningZh(terms[cur._uid]?.meaning_hint || ""));
       /* 採用第二段依原句判斷的寫法；使用者已手改過 term 就保留手改的 */
+      const keptPos = cur._edited?.pos ? cur.pos
+        : (goodPos(gen.pos, cur) || goodPos(cur.pos, cur));
       const chosenTerm = (!cur._edited?.term && genKey && genKey === normTermKey(cur.term))
-        ? normalizeTermCase(displayTerm(fixVerbBaseTerm(gen.term, gen.pos, terms[cur._uid]?.variants)), cur.original_sentence || terms[cur._uid]?.context_original, keptMeaning) : cur.term;
-      const merged = { ...cur, ...gen, meaning_zh: keptMeaning, term: chosenTerm, _selected: cur._selected };
+        ? normalizeTermCase(displayTerm(fixVerbBaseTerm(gen.term, keptPos, terms[cur._uid]?.variants)), cur.original_sentence || terms[cur._uid]?.context_original, keptMeaning) : cur.term;
+      const merged = { ...cur, ...gen, pos: keptPos, meaning_zh: keptMeaning, term: chosenTerm, _selected: cur._selected };
       /* 已有內容不被空白或新生成覆蓋；原句由程式保留，生成只能補空白 */
       for (const key of Object.keys(cur)) {
-        if (key.startsWith("_") || key === "term" || key === "meaning_zh") continue;
+        if (key.startsWith("_") || key === "term" || key === "meaning_zh" || key === "pos") continue;
         /* 只補空白：已有內容（含原句）不被生成／補生成覆蓋 */
         if (String(cur[key] ?? "").trim()) merged[key] = cur[key];
       }
@@ -2049,8 +2086,11 @@ ${jsonTail}`;
       else if (r.value.finishReason === "SAFETY" || r.value.finishReason === "RECITATION") streamReason = streamReason || "AI 沒有回傳完整內容（被安全機制擋下）";
       else if (r.value.skipped) streamReason = streamReason || `有 ${r.value.skipped} 張回傳格式壞掉或對不上單字`;
     }
-    if (badMeaningTerms.length && missingTerms().length) {
-      streamReason = `AI 回傳的中文意思異常，已擋下（${[...new Set(badMeaningTerms)].join("、")}）`;
+    const badParts = [];
+    if (badMeaningTerms.length) badParts.push(`AI 回傳的中文意思異常，已擋下（${[...new Set(badMeaningTerms)].join("、")}）`);
+    if (badPosTerms.length) badParts.push(`AI 回傳的詞性異常，已擋下（${[...new Set(badPosTerms)].join("、")}）`);
+    if (badParts.length && missingTerms().length) {
+      streamReason = badParts.join("；");
     } else if (!streamReason && missingTerms().length) streamReason = "AI 漏回了這幾張";
     /* 生成完檢查缺漏：通知哪幾張、缺什麼，顯示「補生成」按鈕，
        不自動一直補、不讓使用者乾等；使用者按了才補。 */
@@ -2119,6 +2159,7 @@ ${jsonTail}`;
 async function saveBatchCards() {
   const SAVE_REQUIRED = [["pos","詞性"],["meaning_zh","中文釋義"],["example_sentence","例句"],["cloze_sentence","克漏字"],["collocations","搭配詞"]];
   const missingOf = (x) => SAVE_REQUIRED.filter(([k]) => k === "meaning_zh" ? meaningMissing(x)
+    : k === "pos" ? posMissing(x)
     : !x._edited?.[k] && !String(x[k] || "").trim()).map(([,label]) => label);
   const chosen = state.extractedItems.filter((x) => x._selected !== false && String(x.term || "").trim());
   const incomplete = chosen.filter((x) => x._pending || missingOf(x).length);
@@ -2126,6 +2167,7 @@ async function saveBatchCards() {
   const selected = chosen
     .map((x) => { const { _selected, _pending, _genError, _edited, _uid, ...rest } = x;
       if (!_edited?.meaning_zh && isBadMeaningZh(rest.meaning_zh)) rest.meaning_zh = "";
+      if (!_edited?.pos && isBadPos(rest.pos)) rest.pos = "";
       return { ...rest, pending_backfill: incomplete.includes(x) || undefined }; });
   const pendingMsg = incomplete.length
     ? `以下先存入字庫標待補，之後按補齊舊卡補：${incomplete.map((x) => `${x.term}（缺${missingOf(x).join("、") || "內容"}）`).join("；")}` : "";
@@ -2221,11 +2263,14 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
       "gemini-3.5-flash-lite", { schema: "card", retryOnBadJson: true });
     const items = (data.items || []).map((item) => {
       const badMeaning = isBadMeaningZh(item.meaning_zh);
+      const badPos = isBadPos(item.pos);
+      const badLabels = [badPos ? "詞性" : "", badMeaning ? "中文釋義" : ""].filter(Boolean);
       return applyCeecLevel({ ...item,
+        pos: badPos ? "" : item.pos,
         meaning_zh: badMeaning ? "" : item.meaning_zh,
-        term: normalizeTermCase(fixVerbBaseTerm(item.term, item.pos), "", badMeaning ? "" : item.meaning_zh),
-        _selected: true, _pending: badMeaning || undefined,
-        _genError: badMeaning ? "還缺中文釋義：AI 回傳異常，已擋下。請按補生成。" : undefined });
+        term: normalizeTermCase(fixVerbBaseTerm(item.term, badPos ? "" : item.pos), "", badMeaning ? "" : item.meaning_zh),
+        _selected: true, _pending: badLabels.length ? true : undefined,
+        _genError: badLabels.length ? `還缺${badLabels.join("、")}：AI 回傳異常，已擋下。請按補生成。` : undefined });
     });
     if (!items.length) throw new Error("生成不到這個單字，請檢查拼字");
     const hadPhotoItems = state.extractedItems.length > 0;
@@ -2302,7 +2347,7 @@ function localSplitPatch(card) {
 
 function backfillNeeds(card) {
   const needs = [];
-  if (!String(card.pos || "").trim()) needs.push("pos");
+  if (posMissing(card)) needs.push("pos");
   if (!String(card.phonetic || "").trim()) needs.push("phonetic");
   if (meaningMissing(card)) needs.push("meaning_zh");
   const ex = exampleOf(card);
@@ -2321,7 +2366,8 @@ function backfillNeeds(card) {
      沒檢查過的動詞卡（詞性缺失的也算，AI 會一併判斷詞性）都加 term_base，
      AI 依原文判斷、還原後若已有原形卡就自動合併；
      檢查完記 v2，之後不再重送。 */
-  const posText = String(card.pos || "").trim().toLowerCase();
+  /* 壞 pos 當缺詞性看，不拿塞欄位的內容判斷動詞 */
+  const posText = goodPos(card.pos || "", card).toLowerCase();
   if ((!posText || /(^|[^a-z])v\./.test(posText))
       && String(card.backfill_term_base_checked || "") !== `v2:${card.term || ""}`) needs.push("term_base");
   return needs;
@@ -2394,10 +2440,12 @@ function mergeBackfill(card, gen) {
   let checkedTermBase = false;
   let checkedReason = "";
   let mergeDuplicate = null;
-  const posText = String(card.pos || "").toLowerCase();
-  const adjOnly = /(^|[^a-z])adj\./.test(posText) && !/(^|[^a-z])v\./.test(posText);
+  const posText = goodPos(card.pos || "", card).toLowerCase();
+  const genPosText = goodPos(gen.pos || "", card).toLowerCase();
+  const adjOnly = (/(^|[^a-z])adj\./.test(posText) && !/(^|[^a-z])v\./.test(posText))
+    || (!posText && /(^|[^a-z])adj\./.test(genPosText) && !/(^|[^a-z])v\./.test(genPosText));
   const baseTerm = adjOnly ? "" : String(gen.base_term || "").trim();
-  if (!adjOnly && (needs.includes("term_base") || !String(card.pos || "").trim())) {
+  if (!adjOnly && (needs.includes("term_base") || posMissing(card))) {
     if (!baseTerm || baseTerm.toLowerCase() === String(card.term || "").trim().toLowerCase()) {
       /* AI 判斷已是原形／形容詞／名詞：已檢查，不算失敗，之後不再重送 */
       if (needs.includes("term_base")) {
@@ -2419,8 +2467,16 @@ function mergeBackfill(card, gen) {
       }
     }
   }
-  for (const f of ["pos", "phonetic", "collocations", "cloze_sentence"]) {
+  for (const f of ["phonetic", "collocations", "cloze_sentence"]) {
     if (needs.includes(f) && String(gen[f] || "").trim()) patch[f] = String(gen[f]).trim();
+  }
+  if (needs.includes("pos")) {
+    const gp = goodPos(gen.pos, card);
+    if (gp) {
+      patch.pos = gp;
+      /* 目前詞性壞掉（非空但塞欄位）時，允許 storage 覆蓋；好詞性不加旗標。 */
+      if (isBadPos(card.pos, card)) patch._replace_pos = true;
+    }
   }
   if (needs.includes("meaning_zh")) {
     const goodMeaning = goodMeaningZh(gen.meaning_zh, card);
@@ -2498,6 +2554,8 @@ function backfillRemainingReason(needs, gen, err) {
       reasons.push("AI 沒回傳正確原形");
     } else if (f === "meaning_zh" && isBadMeaningZh(gen?.meaning_zh)) {
       reasons.push("AI 回傳的中文意思異常，已擋下");
+    } else if (f === "pos" && isBadPos(gen?.pos)) {
+      reasons.push("AI 回傳的詞性異常，已擋下");
     } else if (!String(gen?.[f] || "").trim()) {
       reasons.push(`AI 回傳的${backfillFieldLabel(f)}是空白`);
     } else {
@@ -2510,7 +2568,7 @@ function backfillRemainingReason(needs, gen, err) {
 function backfillInput(card, needs) {
   return {
     term: card.term,
-    pos: card.pos || "",
+    pos: goodPos(card.pos || "", card),
     meaning_zh: goodMeaningZh(card.meaning_zh || "", card),
     /* split_sentence 由程式本機拆，不送 AI */
     needs: needs.filter((f) => f !== "split_sentence"),
@@ -3420,6 +3478,18 @@ const CHANGELOG = [
     must: "請按一次「補齊舊卡」。",
     items: [
       "測驗選項一整坨、或中文意思塞了音標例句的卡，按補齊舊卡會自動修好；之後生成也會擋下壞意思。",
+    ],
+    note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 33,
+    feature: true,
+    date: "2026-12-24",
+    time: "17:57",
+    summary: "詞性塞錯欄位的卡，按補齊舊卡可修好。",
+    must: "請按一次「補齊舊卡」。",
+    items: [
+      "字庫或測驗選項一整坨、詞性塞了音標例句的卡，按補齊舊卡會自動修好；之後生成也會擋下壞詞性。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },

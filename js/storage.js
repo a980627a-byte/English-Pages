@@ -695,7 +695,7 @@ window.VocabStore = (() => {
     for (const [key, value] of Object.entries(patch)) {
       const v = typeof value === "string" ? value.trim() : value;
       if ((v === "" || v == null) && !(patch._split_sentence && ["context_sentence", "example_sentence"].includes(key))) continue;
-      if (key === "_split_sentence" || key === "_term_base" || key === "_replace_meaning_zh") continue;
+      if (key === "_split_sentence" || key === "_term_base" || key === "_replace_meaning_zh" || key === "_replace_pos") continue;
       if (key === "backfill_term_base_checked") {
         if (card[key] !== v) { card[key] = v; fields.push(key); }
         continue;
@@ -711,6 +711,11 @@ window.VocabStore = (() => {
       }
       /* 壞掉的中文意思（app.js 判定並加旗標）允許覆蓋；好的意思無旗標不覆蓋 */
       if (key === "meaning_zh" && patch._replace_meaning_zh) {
+        if (card[key] !== v) { card[key] = v; fields.push(key); }
+        continue;
+      }
+      /* 壞掉的詞性（app.js 判定並加旗標）允許覆蓋；好詞性無旗標不覆蓋 */
+      if (key === "pos" && patch._replace_pos) {
         if (card[key] !== v) { card[key] = v; fields.push(key); }
         continue;
       }
