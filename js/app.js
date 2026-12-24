@@ -2641,6 +2641,9 @@ async function loadLibrary() {
     cards = cards.slice().sort((a, b) => String(a.term).localeCompare(String(b.term), "en", { sensitivity: "base" }) * (sort === "az" ? 1 : -1));
   } else if (state.libraryFilter === "duplicate") {
     cards = cards.slice().sort((a, b) => VocabStore.duplicateKey(a).localeCompare(VocabStore.duplicateKey(b)));
+  } else if (state.libraryFilter === "merged") {
+    cards = cards.slice().sort((a, b) => Number(b.encounter_count || 0) - Number(a.encounter_count || 0)
+      || String(a.term).localeCompare(String(b.term), "en", { sensitivity: "base" }));
   }
   renderLibrary(cards, dupById);
 }
@@ -2658,7 +2661,9 @@ function renderLibrary(cards, dupById = new Map(), listId = "libraryList") {
   if (!cards.length) {
     list.innerHTML = state.libraryFilter === "starred"
       ? `<div class="card empty-state" style="grid-column:1/-1;"><p>還沒有標記單字</p><span>在字庫或複習卡片右上角按星星，標記的卡會出現在這裡</span></div>`
-      : `<div class="card empty-state" style="grid-column:1/-1;"><p>找不到符合的單字</p><span>請切換篩選條件，或先拍照上傳筆記</span></div>`;
+      : state.libraryFilter === "merged"
+        ? `<div class="card empty-state" style="grid-column:1/-1;"><p>還沒有合併過的單字</p><span>同一個單字出現 2 次以上、合成一張後，會出現在這裡</span></div>`
+        : `<div class="card empty-state" style="grid-column:1/-1;"><p>找不到符合的單字</p><span>請切換篩選條件，或先拍照上傳筆記</span></div>`;
     return;
   }
   list.innerHTML = cards
@@ -3314,6 +3319,17 @@ const CHANGELOG = [
       "補齊舊卡不再先用程式篩：沒檢查過的動詞卡全部給 AI 依原文判斷原形，rose→rise 這種不規則變化也查得到；檢查過的之後不再重送。",
     ],
     note: "注意：第一次按補齊舊卡請求會比較多。更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 30,
+    feature: true,
+    date: "2026-12-24",
+    time: "09:42",
+    summary: "字庫新增『已合併』篩選。",
+    items: [
+      "到字庫按『已合併』，只看出現 2 次以上、已合成一張的單字，次數多的排前面。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
   },
 ];
 

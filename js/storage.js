@@ -181,7 +181,7 @@ window.VocabStore = (() => {
     keep.swipe_count = sum("swipe_count"); keep.familiarity_count = sum("familiarity_count");
     keep.quiz_correct = sum("quiz_correct"); keep.quiz_wrong = sum("quiz_wrong");
     keep.starred = group.some((c) => c.starred);
-    keep.encounter_count = Math.max(1, sum("encounter_count"));
+    keep.encounter_count = group.reduce((n, c) => n + Math.max(1, Number(c.encounter_count || 0)), 0);
     keep.source_tags = Array.from(new Set(group.flatMap((c) => String(c.source_tags || "").split(",").map((t) => t.trim()).filter(Boolean)))).join(", ");
     const noteMap = new Map();
     group.forEach((c) => (Array.isArray(c.notes) ? c.notes : []).forEach((n) => noteMap.set(String(n.id), n)));
@@ -395,6 +395,8 @@ window.VocabStore = (() => {
       cards = cards.filter((c) => Boolean(c.starred));
     } else if (filter_mode === "confusable") {
       cards = cards.filter((c) => String(c.confusable_words || "").trim());
+    } else if (filter_mode === "merged") {
+      cards = cards.filter((c) => Number(c.encounter_count || 0) >= 2);
     }
     if (familiarity === "unmarked") {
       cards = cards.filter((c) => !c.last_rating);
