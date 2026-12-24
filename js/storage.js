@@ -372,10 +372,21 @@ window.VocabStore = (() => {
     let cards = getCards();
     const query = q.trim().toLowerCase();
     if (query) {
-      cards = cards.filter((c) =>
-        [c.term, c.meaning_zh, c.handwritten_note, c.original_sentence, c.example_sentence, c.context_sentence, c.secondary_meaning, c.confusable_words, c.collocations]
-          .some((v) => String(v || "").toLowerCase().includes(query))
-      );
+      /* 字庫搜尋只搜單字和中文意思：例句／原文／搭配詞／筆記裡有這個字的其他卡不出現。
+         排序：完全相同單字第一，再單字開頭、單字包含，最後中文意思包含；同級維持原順序。 */
+      const rank = (c) => {
+        const term = String(c.term || "").trim().toLowerCase();
+        if (term === query) return 0;
+        if (term.startsWith(query)) return 1;
+        if (term.includes(query)) return 2;
+        return 3;
+      };
+      cards = cards
+        .filter((c) => String(c.term || "").toLowerCase().includes(query)
+          || String(c.meaning_zh || "").toLowerCase().includes(query))
+        .map((c, i) => [rank(c), i, c])
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        .map((x) => x[2]);
     }
     if (source_tag.trim()) {
       const tag = source_tag.trim();

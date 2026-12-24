@@ -3493,6 +3493,17 @@ const CHANGELOG = [
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
+  {
+    version: 34,
+    feature: true,
+    date: "2026-12-24",
+    time: "18:02",
+    summary: "字庫搜尋只搜單字和中文意思。",
+    items: [
+      "例句裡有這個字的其他卡不會再跑出來，完全一樣的單字排第一。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
 ];
 
 function initUpdateReminder() {
