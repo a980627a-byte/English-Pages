@@ -79,7 +79,7 @@ function showToast(msg) {
    elapsed time toward 90%, hold there, jump to 100% on success. */
 let activeAiController = null;
 let aiBusy = false;
-const AI_LOCK_BTN_IDS = ["extractBtn", "manualWordAddBtn", "homeWordAddBtn", "backfillBtn", "supplementBtn"];
+const AI_LOCK_BTN_IDS = ["extractBtn", "manualWordAddBtn", "homeWordAddBtn", "backfillBtn", "supplementBtn", "clearAllBtn"];
 function setAiBusy(busy) {
   aiBusy = busy;
   for (const id of AI_LOCK_BTN_IDS) {
@@ -89,6 +89,7 @@ function setAiBusy(busy) {
       if (busy) b.disabled = true;
       else if (id === "extractBtn") b.disabled = !state.selectedBlob;
       else if (id === "supplementBtn") b.disabled = !!$("supplementBar")?.classList.contains("hidden");
+      else if (id === "clearAllBtn") b.disabled = !state.extractedItems.length;
       else b.disabled = false;
     } catch (_) { /* 鎖按鈕失敗不能擋辨識 */ }
   }
@@ -568,6 +569,13 @@ function restoreExtractDraft() {
 }
 function renderExtractedItems() {
   const list = $("extractedList");
+  const clearBar = $("clearAllBar");
+  if (clearBar) {
+    clearBar.classList.toggle("hidden", !state.extractedItems.length);
+    clearBar.style.display = state.extractedItems.length ? "block" : "none";
+    const clearBtn = $("clearAllBtn");
+    if (clearBtn) clearBtn.disabled = aiBusy || !state.extractedItems.length;
+  }
   if (!state.extractedItems.length) {
     list.innerHTML = `<div class="empty-state"><p>沒有項目</p><span>在上方輸入英文單字生成單字卡，或上傳照片辨識</span></div>`;
     $("saveBar").classList.add("hidden");
@@ -713,6 +721,25 @@ window.removeExtractItem = (idx) => {
   renderExtractedItems();
   refreshExtractSummary(); /* 位置重算，被移除的可疑字自動從提醒消失 */
 };
+
+/* 清除全部：只清還沒存入字庫的這批卡（含手動加入的）與草稿；
+   字庫、照片、來源、Key 都不動。AI 進行中不能按。 */
+function clearAllExtractedItems() {
+  if (aiBusy) { showToast("AI 進行中，請等它跑完或按取消"); return; }
+  const count = state.extractedItems.length;
+  if (!count) return;
+  if (!confirm(`確定清除這 ${count} 張還沒存入字庫的卡嗎？\n字庫裡已存的不會被刪，清除後不能復原。`)) return;
+  state.extractedItems = [];
+  state.suspiciousUids = [];
+  state.verifyDone = false;
+  state.extractSummaryBase = "";
+  state.supplementCtx = null;
+  clearExtractDraft();
+  showSupplementBar(false);
+  renderExtractedItems();
+  $("extractSummary").textContent = "辨識完成後，請檢查單字再存進單字庫。";
+  showToast("已清除全部辨識結果");
+}
 
 window.updateExtractField = (idx, key, val) => {
   state.extractedItems[idx][key] = val;
@@ -2845,6 +2872,7 @@ function bindEvents() {
   setExtractModel(localStorage.getItem("gsat_extract_model") || "gemini-4-hydrogen");
   $("extractBtn").addEventListener("click", runExtraction);
   $("supplementBtn")?.addEventListener("click", runSupplementGeneration);
+  $("clearAllBtn")?.addEventListener("click", clearAllExtractedItems);
   $("saveBatchBtn").addEventListener("click", saveBatchCards);
 
   $("manualWordAddBtn").addEventListener("click", () => generateCardFromWord());
@@ -3226,6 +3254,17 @@ const CHANGELOG = [
     summary: "句首大寫的普通單字會存成小寫，專有名詞保留。",
     items: [
       "辨識到句首大寫的普通單字，存入字庫時自動改小寫；專有名詞仍保留大寫。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 28,
+    feature: true,
+    date: "2026-12-24",
+    time: "08:49",
+    summary: "辨識結果可一鍵清除全部。",
+    items: [
+      "辨識結果上方有「清除全部」：按了先確認，只清還沒存入字庫的這批卡和草稿，字庫裡已存的不會被刪。",
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
