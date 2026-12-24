@@ -2424,7 +2424,12 @@ function mergeBackfill(card, gen) {
   }
   if (needs.includes("meaning_zh")) {
     const goodMeaning = goodMeaningZh(gen.meaning_zh, card);
-    if (goodMeaning) patch.meaning_zh = goodMeaning;
+    if (goodMeaning) {
+      patch.meaning_zh = goodMeaning;
+      /* 目前意思壞掉（非空但塞欄位／怪格式）時，允許 storage 覆蓋；
+         好的意思不加旗標，永遠不被覆蓋。 */
+      if (isBadMeaningZh(card.meaning_zh, card)) patch._replace_meaning_zh = true;
+    }
   }
   if (needs.includes("example_sentence") && String(gen.example_sentence || "").trim()) {
     patch.example_sentence = String(gen.example_sentence).trim();
@@ -3410,7 +3415,7 @@ const CHANGELOG = [
     version: 32,
     feature: true,
     date: "2026-12-24",
-    time: "17:40",
+    time: "17:46",
     summary: "中文意思壞掉的卡，按補齊舊卡可修好。",
     must: "請按一次「補齊舊卡」。",
     items: [
