@@ -1,7 +1,7 @@
 // 離線快取：複習、測驗、字庫、原圖頁面與朗讀所需的網站檔案。
 // 線上時優先抓最新版並更新快取；離線時才用快取。
 // 只處理同網站 GET，不攔截辨識（Gemini）與 Spotify 的連線。
-const CACHE_NAME = "english-pages-offline-v26";
+const CACHE_NAME = "english-pages-offline-v27";
 const APP_SHELL = [
   "./",
   "./index.html",
