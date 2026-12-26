@@ -3507,7 +3507,7 @@ const CHANGELOG = [
   {
     version: 35,
     date: "2026-12-26",
-    time: "14:03",
+    time: "14:02",
     summary: "片語所有格改成 one's，固定的保留。",
     items: [
       "辨識片語時 my/your/his/her 等會改成 one's（do his best→do one's best），固定用法不改。",
