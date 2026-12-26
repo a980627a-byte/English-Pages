@@ -3543,7 +3543,7 @@ const CHANGELOG = [
   {
     version: 36,
     date: "2026-12-26",
-    time: "14:07",
+    time: "14:11",
     summary: "舊卡片語所有格改 one's，請按補齊舊卡。",
     must: "請按一次「補齊舊卡」。",
     items: [
