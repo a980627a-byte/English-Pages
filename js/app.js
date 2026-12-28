@@ -1844,34 +1844,12 @@ ${jsonTail}`;
       ? `（部分照片抓字失敗：${extractFailures.map((f) => f.reason).join("；")}）`
       : "";
     const failedSections = sectionResults.length - okSections.length;
-    /* 去重正規化：carry...through 與 carry through 視為同一個；
-       同一個字的變形也歸同一組（assigned/assign、licensed/license、cemented/cement、errands/errand） */
-    const ADJ_KEEP = new Set(["interested","interesting","bored","boring","tired","tiring","excited","exciting","surprised","surprising","amazed","amazing","annoyed","annoying","disappointed","disappointing","satisfied","satisfying","confused","confusing","embarrassed","embarrassing","frightened","frightening","worried","worrying","relaxed","relaxing","pleased","pleasing","shocked","shocking","depressed","depressing","exhausted","exhausting","fascinated","fascinating","terrified","terrifying","thrilled","thrilling","delighted","convincing","charming","demanding","promising","rewarding","striking","outstanding","overwhelmed","overwhelming","frustrated","frustrating"]);
-    const stemWord = (w) => {
-      if (ADJ_KEEP.has(w)) return w; /* ed/ing 形容詞是獨立單字，不與原形/另一形容詞合併 */
-      if (w.length <= 3 || ["news", "series", "species"].includes(w)) return w;
-      let x = w;
-      if (/ies$/.test(x) && x.length > 4) x = x.slice(0, -3) + "y";
-      else if (/ied$/.test(x) && x.length > 4) x = x.slice(0, -3) + "y";
-      else {
-        if (/(sses|xes|zes|ches|shes)$/.test(x)) x = x.slice(0, -2);
-        else if (/s$/.test(x) && !/(ss|us|is)$/.test(x)) x = x.slice(0, -1);
-        if (/ing$/.test(x) && x.length > 5) {
-          x = x.slice(0, -3);
-          if (/([^aeiou])\1$/.test(x)) x = x.slice(0, -1);
-        } else if (/ed$/.test(x) && x.length > 4) {
-          x = x.slice(0, -2);
-          if (/([^aeiou])\1$/.test(x)) x = x.slice(0, -1);
-        }
-      }
-      if (/e$/.test(x) && x.length > 3 && !/(ee|ye|oe)$/.test(x)) x = x.slice(0, -1);
-      return x;
-    };
+    /* 去重只認拼字完全相同（大小寫、空格、片語省略號不算差別）；
+       beside/besides、concern/concerning 是不同字，不合併。 */
     const normTermKey = (t) => String(t || "").trim().toLowerCase()
       .replace(/[.\u2026]+/g, " ")
       .replace(/[^a-z0-9'\- ]+/g, " ")
-      .replace(/\s+/g, " ").trim()
-      .split(" ").map(stemWord).join(" ");
+      .replace(/\s+/g, " ").trim();
     /* 顯示寫法統一：片語型態一律用 ... 連接（如 put...away） */
     const displayTerm = (t) => String(t || "").trim()
       .replace(/\s*[.\u2026]{2,}\s*/g, "...")
@@ -3550,6 +3528,16 @@ const CHANGELOG = [
       "按補齊舊卡會檢查舊卡：片語的 my/your/his/her 等改成 one's，固定用法保留；改完跟已有的 one's 卡重複會自動合併。檢查過的之後不再重送。",
     ],
     note: "注意：第一次按補齊舊卡請求會比較多。更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 37,
+    date: "2026-12-28",
+    time: "19:47",
+    summary: "拼字不同不再算重複。",
+    items: [
+      "beside/besides、concern/concerning 這種不同字，不再叫你合併；拼字完全相同才算重複。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
   },
 ];
 

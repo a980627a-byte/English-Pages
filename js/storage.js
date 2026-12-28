@@ -126,23 +126,11 @@ window.VocabStore = (() => {
     return String(card?.ceec_level || "").includes("片語") || /\s/.test(String(card?.term || "").trim());
   }
 
-  const IRREGULAR_BASE = { went:"go", gone:"go", took:"take", taken:"take", saw:"see", seen:"see", wrote:"write", written:"write", bought:"buy", brought:"bring", thought:"think", taught:"teach", caught:"catch", children:"child", men:"man", women:"woman", feet:"foot", teeth:"tooth", mice:"mouse", people:"person" };
-  const ADJ_KEEP = new Set(["interested","interesting","bored","boring","tired","tiring","excited","exciting","surprised","surprising","amazed","amazing","annoyed","annoying","disappointed","disappointing","satisfied","satisfying","confused","confusing","embarrassed","embarrassing","frightened","frightening","worried","worrying","relaxed","relaxing","pleased","pleasing","shocked","shocking","depressed","depressing","exhausted","exhausting","fascinated","fascinating","terrified","terrifying","thrilled","thrilling","delighted","convincing","charming","demanding","promising","rewarding","striking","outstanding","overwhelmed","overwhelming","frustrated","frustrating"]);
-  function stemToken(w) {
-    if (ADJ_KEEP.has(w)) return w;
-    if (IRREGULAR_BASE[w]) return IRREGULAR_BASE[w];
-    if (/ies$/.test(w) && w.length > 4) return w.slice(0, -3) + "y";
-    if (/ied$/.test(w) && w.length > 4) return w.slice(0, -3) + "y";
-    if (/ing$/.test(w) && w.length > 5) { let b = w.slice(0, -3); if (/(.)\1$/.test(b)) b = b.slice(0, -1); return b; }
-    if (/ed$/.test(w) && w.length > 4) { let b = w.slice(0, -2); if (/(.)\1$/.test(b)) b = b.slice(0, -1); if (/(ens|us|iz|at)$/.test(b)) b += "e"; return b; }
-    if (/(ches|shes|sses|xes|zes)$/.test(w)) return w.slice(0, -2);
-    if (/s$/.test(w) && !/(ss|us|is)$/.test(w) && w.length > 3) return w.slice(0, -1);
-    return w;
-  }
+  /* 重複只認拼字完全相同（大小寫、空格、片語省略號不算差別）；
+     beside/besides、concern/concerning 是不同字，不合併。 */
   function duplicateKey(card) {
-    const isAdj = /adj\./i.test(String(card?.pos || ""));
     return String(card?.term || "").toLowerCase().replace(/\.\.\.|…/g, " ").replace(/[^a-z0-9'\- ]/g, " ")
-      .split(/\s+/).filter(Boolean).map((w) => (isAdj && /(ed|ing)$/.test(w)) ? w : stemToken(w)).join(" ");
+      .split(/\s+/).filter(Boolean).join(" ");
   }
   function duplicateGroups(cards = getCards()) {
     const map = new Map();
