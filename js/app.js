@@ -3532,7 +3532,7 @@ const CHANGELOG = [
   {
     version: 37,
     date: "2026-12-28",
-    time: "19:47",
+    time: "19:46",
     summary: "拼字不同不再算重複。",
     items: [
       "beside/besides、concern/concerning 這種不同字，不再叫你合併；拼字完全相同才算重複。",
