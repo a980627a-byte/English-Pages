@@ -1430,9 +1430,22 @@ function isBadMeaningZh(value, card) {
     || /(?:^|[\s/；;])(?:音標|例句|搭配詞|克漏字|原文)\s*[:：]/.test(s)
     || !/[一-鿿]/.test(s);
 }
+/* 中文意思開頭重複詞性標籤（v. 培養）本機拿掉；多詞性寫法
+   （n. 書本；v. 預訂）後面還有詞性標籤的整串不動，避免刪掉意思。 */
+const POS_LABEL = "(?:vt|vi|adj|adv|prep|conj|pron|phr|art|num|int|aux|v|n)\\.";
+function stripMeaningPosLabel(value) {
+  const s = String(value || "").trim();
+  if (!s) return s;
+  const m = s.match(new RegExp(`^${POS_LABEL}(?:\\s*[/／、]\\s*${POS_LABEL}|\\s+${POS_LABEL})*\\s*`, "i"));
+  if (!m) return s;
+  const rest = s.slice(m[0].length).trim();
+  if (!rest || !/[一-鿿]/.test(rest)) return s;
+  if (new RegExp(`[；;，,]\\s*${POS_LABEL}`, "i").test(rest)) return s;
+  return rest;
+}
 const goodMeaningZh = (value, card) => {
   const s = String(value || "").trim();
-  return s && !isBadMeaningZh(s, card) ? s : "";
+  return s && !isBadMeaningZh(s, card) ? stripMeaningPosLabel(s) : "";
 };
 const meaningMissing = (card) => !card?._edited?.meaning_zh
   && (!String(card?.meaning_zh || "").trim() || isBadMeaningZh(card?.meaning_zh, card));
@@ -2145,6 +2158,7 @@ async function saveBatchCards() {
   const selected = chosen
     .map((x) => { const { _selected, _pending, _genError, _edited, _uid, ...rest } = x;
       if (!_edited?.meaning_zh && isBadMeaningZh(rest.meaning_zh)) rest.meaning_zh = "";
+      rest.meaning_zh = stripMeaningPosLabel(rest.meaning_zh);
       if (!_edited?.pos && isBadPos(rest.pos)) rest.pos = "";
       return { ...rest, pending_backfill: incomplete.includes(x) || undefined }; });
   const pendingMsg = incomplete.length
@@ -2245,8 +2259,8 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
       const badLabels = [badPos ? "詞性" : "", badMeaning ? "中文釋義" : ""].filter(Boolean);
       return applyCeecLevel({ ...item,
         pos: badPos ? "" : item.pos,
-        meaning_zh: badMeaning ? "" : item.meaning_zh,
-        term: normalizeTermCase(fixVerbBaseTerm(item.term, badPos ? "" : item.pos), "", badMeaning ? "" : item.meaning_zh),
+        meaning_zh: badMeaning ? "" : stripMeaningPosLabel(item.meaning_zh),
+        term: normalizeTermCase(fixVerbBaseTerm(item.term, badPos ? "" : item.pos), "", badMeaning ? "" : stripMeaningPosLabel(item.meaning_zh)),
         _selected: true, _pending: badLabels.length ? true : undefined,
         _genError: badLabels.length ? `還缺${badLabels.join("、")}：AI 回傳異常，已擋下。請按補生成。` : undefined });
     });
@@ -2590,9 +2604,27 @@ let backfillRunning = false;
 async function runBackfill() {
   if (backfillRunning || aiBusy) { if (aiBusy) showToast("AI 進行中，請等它跑完或按取消"); return; }
   const apiKey = ($("staticApiKeyInput")?.value || localStorage.getItem("gsat_gemini_api_key") || "").trim();
-  const targets = VocabStore.getCards().filter((c) => backfillNeeds(c).length);
   const status = $("backfillStatus");
-  if (!targets.length) { if (status) status.textContent = "全部卡片都完整，不用補。"; showToast("全部卡片都完整，不用補"); return; }
+  /* 舊卡中文意思重複詞性（v. 培養）先本機清理：不送 AI、不花額度。
+     卡片就算其他欄位都完整也要清，所以放在 targets 判斷之前。 */
+  let meaningCleaned = 0;
+  for (const c of VocabStore.getCards()) {
+    const cleaned = stripMeaningPosLabel(c.meaning_zh);
+    if (cleaned && cleaned !== String(c.meaning_zh || "").trim()
+      && VocabStore.applyBackfill(c.id, { meaning_zh: cleaned, _replace_meaning_zh: true }).updated) {
+      meaningCleaned++;
+    }
+  }
+  if (meaningCleaned) loadLibrary();
+  const targets = VocabStore.getCards().filter((c) => backfillNeeds(c).length);
+  if (!targets.length) {
+    const msg = meaningCleaned
+      ? `已清理 ${meaningCleaned} 張中文意思重複的詞性，全部卡片都完整，不用補。`
+      : "全部卡片都完整，不用補。";
+    if (status) status.textContent = msg;
+    showToast(msg);
+    return;
+  }
   const scan = { missing: 0, split: 0, verb: 0, confusable: 0 };
   for (const c of targets) {
     const n = backfillNeeds(c);
@@ -2610,9 +2642,16 @@ async function runBackfill() {
   };
   const aiTargets = targets.filter((c) => backfillNeeds(afterLocalSplit(c))
     .some((f) => f !== "split_sentence"));
-  if (aiTargets.length && !apiKey) { showToast("請先在上方設定並儲存 Gemini API Key"); return; }
+  if (aiTargets.length && !apiKey) {
+    if (meaningCleaned && status) status.textContent = `已清理 ${meaningCleaned} 張中文意思重複的詞性。`;
+    showToast("請先在上方設定並儲存 Gemini API Key");
+    return;
+  }
   const batchCount = Math.ceil(aiTargets.length / 10);
-  if (!confirm(`${scanText}。\n共 ${targets.length} 張，原文／例句由程式直接拆；其餘用你的 Gemini API Key 分 ${batchCount} 批補齊（約 ${batchCount} 次請求）。補不到的直接跳過並列出原因，不逐張重試。只補缺的，已有內容不覆蓋。開始嗎？`)) return;
+  if (!confirm(`${scanText}。\n共 ${targets.length} 張，原文／例句由程式直接拆；其餘用你的 Gemini API Key 分 ${batchCount} 批補齊（約 ${batchCount} 次請求）。補不到的直接跳過並列出原因，不逐張重試。只補缺的，已有內容不覆蓋。開始嗎？`)) {
+    if (meaningCleaned && status) status.textContent = `已清理 ${meaningCleaned} 張中文意思重複的詞性。`;
+    return;
+  }
   backfillRunning = true;
   const btn = $("backfillBtn");
   if (btn) btn.disabled = true;
@@ -2715,6 +2754,7 @@ async function runBackfill() {
     const checked = all.filter((r) => r.checkedReason);
     const mergedCards = all.filter((r) => r.mergedNote);
     const lines = [`補齊完成：完全補完 ${complete.length} 張、部分補齊 ${partial.length} 張、失敗 ${failed.length} 張。`];
+    if (meaningCleaned) lines.push(`已清理 ${meaningCleaned} 張中文意思重複的詞性（本機清理，沒送 AI）。`);
     for (const r of mergedCards) lines.push(`${r.mergedNote}（紀錄、星星、原圖保留）。`);
     if (checked.length) lines.push(`已檢查不用改 ${checked.length} 張（${checked.map((r) => r.card.term).join("、")}），之後不會再重送。`);
     for (const r of [...partial, ...failed]) {
@@ -3538,6 +3578,18 @@ const CHANGELOG = [
       "beside/besides、concern/concerning 這種不同字，不再叫你合併；拼字完全相同才算重複。",
     ],
     note: "注意：更新後請滑掉重開一次。",
+  },
+  {
+    version: 38,
+    date: "2026-12-29",
+    time: "14:58",
+    summary: "中文意思不再重複詞性，舊卡請按補齊舊卡。",
+    must: "請按一次「補齊舊卡」。",
+    items: [
+      "中文意思開頭重複的詞性會拿掉：例如「v. 培養」只留「培養」，詞性看上方詞性欄就好。",
+      "舊卡按「補齊舊卡」會在本機清理，不送 AI、不花額度，清完會告訴你清了幾張。",
+    ],
+    note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
 ];
 
