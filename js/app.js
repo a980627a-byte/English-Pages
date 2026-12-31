@@ -1508,7 +1508,7 @@ function ensureSupplementCtx() {
       context_original: x.original_sentence || "",
       meaning_hint: goodMeaningZh(x.meaning_zh || "", x), _uid: x._uid,
     }));
-    const cardRules = prev?.cardRules || state.lastCardRules || `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語補齊完整單字卡，順序與輸入相同，不可漏、不可加。動詞一律原形，adj. 的 ed/ing 形容詞保留。${PLURAL_TERM_RULE}original_sentence 一律回空字串（原句由程式保留）。pos、meaning_zh、example_sentence、cloze_sentence、collocations 不可留空，例句與克漏字附中文翻譯。輸入若有 missing_fields，必須把那些欄位填好。ceec_level 輸出 Level 1~6 或常用片語，study_strategy 依分級填寫。請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
+    const cardRules = prev?.cardRules || state.lastCardRules || `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語補齊完整單字卡，順序與輸入相同，不可漏、不可加。動詞一律原形，adj. 的 ed/ing 形容詞保留。original_sentence 一律回空字串（原句由程式保留）。pos、meaning_zh、example_sentence、cloze_sentence、collocations 不可留空，例句與克漏字附中文翻譯。輸入若有 missing_fields，必須把那些欄位填好。ceec_level 輸出 Level 1~6 或常用片語，study_strategy 依分級填寫。請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","handwritten_note":"","original_sentence":"","example_sentence":"","cloze_sentence":"","synonyms":"","ceec_level":"Level 4","study_strategy":"","secondary_meaning":"","polysemy":"","word_family":"","confusable_words":"","collocations":"","is_essay_vocab":false,"essay_template":""}]}`;
     const fillOne = (gen) => {
       const genKey = normTermKey(gen.term);
       const idx = state.extractedItems.findIndex((x) => (x._pending || supplementMissingFields(x).length)
@@ -1608,9 +1608,10 @@ async function runSupplementGeneration() {
         if (!Array.isArray(items) || !items.length) items = null;
       } catch (e) { reason = friendlyGeminiError(e); }
       if (items) {
-        const matched = matchBackfillItems(batch, items);
+        const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
         batch.forEach((card, idx) => {
-          const gen = matched[idx];
+          const gen = byTerm.get(String(card.term || "").trim().toLowerCase())
+            || (items.length === batch.length ? items[idx] : null);
           if (!gen) return;
           if (backfillNeeds(card).includes("meaning_zh")
             && String(gen.meaning_zh || "").trim() && isBadMeaningZh(gen.meaning_zh, card)) {
@@ -1739,7 +1740,7 @@ async function runExtraction() {
       ? `你是一位專精台灣高中「學測英文」的筆記整理助教。這一段只做一件事：把照片中所有的英文單字/片語全部列出來，不要生成卡片內容。這是單字清單照片（手寫或印刷的單字表），不管有沒有標記、什麼筆寫的，全部都要抓。
 ${twoPages}規則：
 1. **圖中每一個英文單字/片語都要抓（最高優先級，絕對不可遺漏）**：逐行由上到下掃描整張，包含邊欄與空白處；先數總數，列出數量必須對上，對不上重新掃描補齊。旁邊的中文翻譯/筆記不要當成單字抓，但可放進 meaning_hint。編號、頁碼、標題裡的英文也抓；同一個字重複出現只列一次。
-2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。${PLURAL_TERM_RULE}**片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's**（do his best→do one's best）；但所有格是固定用法、改成 one's 會不通的，保留原樣。
+2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。**片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's**（do his best→do one's best）；但所有格是固定用法、改成 one's 會不通的，保留原樣。
 3. 每個項目附：meaning_hint（字旁中文意思，沒有就空字串）、**context_original（必填）**：清單旁邊若有包含該字/片語的例句句，必須把那一整句照抄進來，不要改寫、不要只抄半句；**只有照片真的沒有任何句子（純單字表）才准空字串**。禁止偷懶全部給空字串，禁止自己編例句冒充原文。
 4. 完全沒有英文單字時回傳空陣列並在 summary 說明。
 ${jsonTail}`
@@ -1747,7 +1748,7 @@ ${jsonTail}`
 ${rawBlobs.length > 1 ? "這次有兩張照片，是同一大題分成的兩頁，請合併看，跨頁文章與標記連起來理解，同一個單字不要重複列。" : ""}規則：
 1. **只有紅筆標記或任何顏色螢光筆標注的單字或片語才抓，而且一定要全部抓出來（最高優先級，絕對不可遺漏）**：紅筆直接畫在字上的底線、圈字、星號、紅筆手寫英文／中文筆記都要抓；**不管什麼顏色的螢光筆（黃、粉、綠、藍、橘等）畫線、圈起來、塗亮／塗底色也全部抓**；**就算整張只有螢光筆、完全沒有紅筆，也要全抓，不可回傳空清單**。**鉛筆是灰色細線、黑筆是黑色、藍筆是深藍色，這些畫的底線、圈字、手寫都不算標記，不要抓；抓之前先確認顏色：只有鮮紅色的紅筆或半透明亮色的螢光筆才抓。字同時有鉛筆和螢光筆的要抓，只有鉛筆/黑筆的不抓**（例如只有鉛筆底線的 rankings 不要抓）；沒有紅筆/螢光筆標記的普通印刷單字不要抓。**防漏抓掃描流程**：先數出所有紅筆與螢光筆標記總數，再由上到下逐行掃描整張——包含文章、題目、**選項區（A/B/C/D 每個選項）**、邊欄與空白處——逐一列出；**列出數量必須與標記總數對上，對不上重新掃描補齊**。塗一半、顏色淡、被陰影蓋住也算；不確定時，紅筆/螢光筆的寧可多抓不要漏，鉛筆/黑筆的不要抓。一頁可能近二十個標記，不可只挑幾個。
 1b. **只抓被標記的部分，不可擴大**：term 只能是被紅筆/螢光筆直接標到的字或片語本身，不要把前後沒被標到的字一起抓進來（例如只有 deal 被塗亮，term 就是 deal，不可寫成 a great deal of effort）。**箭頭、打勾、圈選項字母（A/B/C/D）、刪除線或任何只是穿過/碰到某個字的線條，都不算標記那個字**——只有底線、圈字、塗亮直接作用在字上才算；被箭頭或打勾碰到但本身沒有底線/圈/塗亮的字不要抓。
-2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。${PLURAL_TERM_RULE}**片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's**（do his best→do one's best）；但所有格是固定用法、改成 one's 會不通的，保留原樣。
+2. **動詞一律原形**：took/taking/taken/takes→take，went/gone→go；片語動詞也原形，took off→take off，保留搭配結構（如 take ... into account）。**ed/ing 形容詞保留**（interested、interesting、bored、tired），只有動詞才還原。複數名詞還原單數。**片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's**（do his best→do one's best）；但所有格是固定用法、改成 one's 會不通的，保留原樣。
 3. 每個項目附：meaning_hint（字旁手寫中文意思，沒有就空字串）、**context_original（必填）**：原文只抓文章/題幹裡的完整句子照抄，不要改寫、不要只抄半句；同一句有好幾個標記字時，每個字都附同一句。**正確答案選項是單字/片語時，要填回文章/題幹的空格句，那句才是原文；找不到題幹句才用選項本身。克漏字、文意選填都把正確答案填回文章句。篇章結構選項是完整句子、單字在句中，可以用那句當原文。閱讀題目句可當原文；表格/對話抓包含單字的完整行句；跨頁只抓看得到的部分，不編造。錯誤選項、單字清單/詞彙表不能當原文；純單字表沒有原文就空字串。**禁止偷懶全部給空字串，禁止自己編例句冒充原文。
 4. 完全沒有紅筆或螢光筆標記時回傳空陣列並在 summary 說明。
 ${jsonTail}`;
@@ -1972,7 +1973,7 @@ ${jsonTail}`;
     progress.phase(`第二段：生成 0/${terms.length} 張卡片中`, 15);
     const cardRules = `你是一位專精台灣高中「學測英文」的考點分析助教。為下面每個單字/片語生成完整單字卡，順序與輸入相同，不可漏、不可加。
 規則：
-1. **動詞一律輸出原形（base form），不可保留原句或 variants 的變化形**：不論原句或 variants 是過去式、過去分詞、現在分詞或第三人稱單數，term 都要寫原形，例如 assigned→assign、took/taking/taken/takes→take、went/gone→go；片語中的動詞也用原形，例如 took off→take off、looked forward to→look forward to（保留完整搭配結構，如 take ... into account）。variants 只是同一個字在不同區塊抓到的寫法變形，用來判斷是哪個字，不是 term 的候選寫法。**例外：詞性判定為 adj. 的 ed/ing 形容詞保留原樣**（interested、interesting、bored、tired），只有詞性是動詞（v.）時才還原；被動用法裡的過去分詞仍是動詞，要還原原形。${PLURAL_TERM_RULE}meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
+1. **動詞一律輸出原形（base form），不可保留原句或 variants 的變化形**：不論原句或 variants 是過去式、過去分詞、現在分詞或第三人稱單數，term 都要寫原形，例如 assigned→assign、took/taking/taken/takes→take、went/gone→go；片語中的動詞也用原形，例如 took off→take off、looked forward to→look forward to（保留完整搭配結構，如 take ... into account）。variants 只是同一個字在不同區塊抓到的寫法變形，用來判斷是哪個字，不是 term 的候選寫法。**例外：詞性判定為 adj. 的 ed/ing 形容詞保留原樣**（interested、interesting、bored、tired），只有詞性是動詞（v.）時才還原；被動用法裡的過去分詞仍是動詞，要還原原形。複數名詞還原單數。meaning_hint 是使用者手寫中文，有的話整理後作為 meaning_zh 核心解釋；handwritten_note 補充注意點（搭配、用法、陷阱、常考提醒），不要重複中文意思。
 2. original_sentence 一律回空字串：照片原句由程式直接保留，不用你填，也不可改寫。example_sentence 放一句學測常考例句並附中文翻譯（格式「例句（翻譯）」），不可留空。不要加「原文：」「例句：」前綴。cloze_sentence 把補充例句目標字換成 _____ 並附完整中文翻譯。pos、meaning_zh、example_sentence、cloze_sentence、collocations 不可留空。輸入若有 missing_fields，代表補生成，必須把那些欄位填好。
 3. ceec_level 輸出 Level 1~6 或常用片語；study_strategy：Level 1/2「基礎必熟」、Level 3/4「必須會拼寫（應付中譯英與作文）」、Level 5/6「閱讀看懂即可」、常用片語「必須會拼寫與介系詞搭配」。
 4. secondary_meaning 熟詞僻義有就寫；polysemy 單字片語都檢查一字多義最多3個（單字標詞性如「n. 書本；v. 預訂」，片語直接列意思），只有一義留空，不與 meaning_zh/secondary_meaning 重複。
@@ -2229,7 +2230,7 @@ async function generateCardFromWord(inputId = "manualWordInput", btnId = "manual
   ]);
   try {
     const promptText = `你是一位專精台灣高中「學測英文」的筆記整理與考點分析助教。使用者輸入了一個英文單字或片語：「${word}」，請為它生成一張跟拍照辨識完全一樣欄位的單字卡，並遵守以下規則：
-1. **動詞一律輸出原形（base form）**：不論輸入是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。${PLURAL_TERM_RULE}
+1. **動詞一律輸出原形（base form）**：不論輸入是過去式、過去分詞、現在分詞或第三人稱單數，\`term\` 都要寫原形，例如 took／taking／taken／takes 一律寫 \`take\`，went／gone 寫 \`go\`；片語中的動詞也用原形，例如 took off 寫 \`take off\`、looked forward to 寫 \`look forward to\`（片語保留完整搭配結構，如 \`take ... into account\`、\`attribute A to B\`）。**例外：ed／ing 形容詞保留原樣，不要還原**，例如 interested、interesting、bored、boring、tired、excited 都是獨立單字，詞性標 adj. 時一律保留；只有詞性是動詞（v.）時才還原原形。複數名詞還原為單數原型。
 2. \`meaning_zh\` 放核心中文解釋；\`handwritten_note\` 專門補充「這個單字該注意的地方」（例如介系詞搭配、主動/被動用法、文法陷阱或大考常考提醒），不要只重複中文意思。
 3. **例句全部都要附上中文翻譯**：
    - \`original_sentence\`：輸入生成沒有原文，一律空字串。
@@ -2337,63 +2338,6 @@ function localSplitPatch(card) {
 }
 
 /* 片語所有格：my/your/his/her/its/our/their 改 one's，固定用法由 AI 判斷保留 */
-/* 複數名詞還原單數（降低風險版）：只改明顯複數，意思會變的保留，拿不準不改。
-   辨識／生成／手動新增／補齊舊卡共用同一段規則文字。 */
-const PLURAL_TERM_RULE = "複數名詞還原單數：students→student、boxes→box、cities→city、children→child、feet→foot，片語裡的名詞也一樣。但以下保留原樣不要改：news、mathematics、scissors、pants、clothes、species、series、means、glasses（眼鏡）、arms（武器）、customs（海關）、savings（存款）、contents（目錄）、surroundings、belongings、congratulations，以及固定片語 make friends、take turns、in terms of、thanks to；專有名詞不動。拿不準是不是複數、或改了意思會變的，一律保留原樣。";
-/* 程式守衛：這些字 AI 就算回單數也不准改名（意思會變／本來就長這樣） */
-const KEEP_PLURAL_TERMS = new Set(["news","mathematics","scissors","pants","clothes","species","series","means","glasses","arms","customs","savings","contents","surroundings","belongings","congratulations","bus","class","analysis","basis","crisis","status","campus","make friends","take turns","in terms of","thanks to","the wheels come off","rub shoulders","rub shoulders with","make a name for oneself","shake hands","join hands"]);
-/* 改名守衛：新名字必須是正常英文單字／片語（字母、空格、連字號、撇號、片語省略號），
-   「-」這種壞名字擋掉、原卡不動。 */
-function validRenameTerm(t) {
-  const v = String(t || "").trim();
-  /* 片語省略號可黏著（put...away、put one's...out）也可獨立（take ... into account） */
-  return /^[A-Za-z][A-Za-z'\u2019-]*(\.\.\.[A-Za-z][A-Za-z'\u2019-]*)*([ ]+([A-Za-z][A-Za-z'\u2019-]*(\.\.\.[A-Za-z][A-Za-z'\u2019-]*)*|\.\.\.|\u2026))*$/.test(v);
-}
-/* 改名方向守衛（v40）：AI 提的新名字逐 token 檢查，只准三種改法——
-   複數名詞→單數、動詞變化形→原形、所有格→one's（可同時發生）。
-   反方向加 s（captive→captives）、換詞性（possess→possession、
-   eagerly→eager）、改固定片語其他部分，一律擋下算已檢查不用改。 */
-const IRREGULAR_PLURAL_SINGULAR = { children:"child", feet:"foot", men:"man", women:"woman", teeth:"tooth", geese:"goose", mice:"mouse", criteria:"criterion", phenomena:"phenomenon" };
-const IRREGULAR_PAST_BASE_EXTRA = { underwent:"undergo", undergone:"undergo", overcame:"overcome", arose:"arise", arisen:"arise", bore:"bear", borne:"bear", tore:"tear", torn:"tear", swore:"swear", sworn:"swear", froze:"freeze", frozen:"freeze", stole:"steal", stolen:"steal", woke:"wake", woken:"wake", hid:"hide", hidden:"hide", bit:"bite", bitten:"bite", blew:"blow", blown:"blow", drew:"draw", drawn:"draw", flew:"fly", flown:"fly", shook:"shake", shaken:"shake", sank:"sink", sunk:"sink", struck:"strike", led:"lead", fed:"feed", bred:"breed", fled:"flee", shot:"shoot", sought:"seek", fought:"fight", taught:"teach" };
-function renameTokens(t) {
-  return String(t || "").trim().toLowerCase().replace(/\u2019/g, "'")
-    .replace(/\.\.\.|\u2026/g, " ").split(/\s+/).filter(Boolean);
-}
-function singularCandidates(w) {
-  const out = new Set();
-  if (IRREGULAR_PLURAL_SINGULAR[w]) out.add(IRREGULAR_PLURAL_SINGULAR[w]);
-  if (/ies$/.test(w) && w.length > 4) out.add(w.slice(0, -3) + "y");
-  if (/ves$/.test(w)) { out.add(w.slice(0, -3) + "f"); out.add(w.slice(0, -3) + "fe"); }
-  if (/(ses|xes|zes|ches|shes)$/.test(w)) out.add(w.slice(0, -2));
-  if (/oes$/.test(w)) out.add(w.slice(0, -2));
-  if (/s$/.test(w) && !/(ss|us|is)$/.test(w) && w.length > 3) out.add(w.slice(0, -1));
-  return out;
-}
-function renameTokenOk(oldW, newW) {
-  if (oldW === newW) return true;
-  if (/^(my|your|his|her|its|our|their)$/.test(oldW) && newW === "one's") return true;
-  if (singularCandidates(oldW).has(newW)) return true;
-  /* 動詞變化形→原形：不規則表，或 -ed/-ing/-ies/-es/-s 規則還原結果 */
-  if ((IRREGULAR_VERB_BASE[oldW] || IRREGULAR_PAST_BASE_EXTRA[oldW]) === newW) return true;
-  if (/(ed|ing|ies|ses|xes|zes|ches|shes)$/.test(oldW) && verbWordBase(oldW) === newW) return true;
-  return false;
-}
-function renameDirectionOk(oldTerm, newTerm) {
-  const a = renameTokens(oldTerm), b = renameTokens(newTerm);
-  if (!a.length || !b.length) return false;
-  /* 省略號片語補 one's：put...out → put one's...out，只准插入 one's */
-  if (b.length === a.length + 1 && /\.\.\.|\u2026/.test(String(oldTerm))) {
-    const at = b.indexOf("one's");
-    if (at >= 0 && b.filter((_, i) => i !== at).every((w, i) => renameTokenOk(a[i], w))) return true;
-  }
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!renameTokenOk(a[i], b[i])) return false;
-  }
-  /* token 全同但省略號寫法不同（put away → put...away）也算合法正規化 */
-  return true;
-}
-
 const possessivePhraseTerm = (term) => {
   const t = String(term || "").trim();
   return /\s/.test(t) && /\b(my|your|his|her|its|our|their)\b/i.test(t) ? t : "";
@@ -2423,15 +2367,11 @@ function backfillNeeds(card) {
      AI 依原文判斷、還原後若已有原形卡就自動合併。
      v36 起同一檢查加片語所有格（my/your/his/her/its/our/their→one's，
      固定用法保留；非動詞片語也查），標記版號 v2→v3 讓舊卡重新檢查一次，
-     檢查完記 v3，之後不再重送。
-     v39 起同一檢查加名詞複數還原單數（只改明顯複數，意思會變的保留），
-     名詞／片語卡也查，標記版號 v3→v4 讓舊卡再重新檢查一次。
-     v40 起改名加方向守衛（反加 s／換詞性擋下），標記版號 v4→v5
-     讓 v39 改錯方向的卡（captives 等）再檢查一次自動改回單數。 */
+     檢查完記 v3，之後不再重送。 */
   /* 壞 pos 當缺詞性看，不拿塞欄位的內容判斷動詞 */
   const posText = goodPos(card.pos || "", card).toLowerCase();
-  if ((!posText || /(^|[^a-z])(v|n|phr)\./.test(posText) || possessivePhraseTerm(card.term))
-      && String(card.backfill_term_base_checked || "") !== `v5:${card.term || ""}`) needs.push("term_base");
+  if ((!posText || /(^|[^a-z])v\./.test(posText) || possessivePhraseTerm(card.term))
+      && String(card.backfill_term_base_checked || "") !== `v3:${card.term || ""}`) needs.push("term_base");
   return needs;
 }
 
@@ -2507,32 +2447,19 @@ function mergeBackfill(card, gen) {
   const adjOnly = (/(^|[^a-z])adj\./.test(posText) && !/(^|[^a-z])v\./.test(posText))
     || (!posText && /(^|[^a-z])adj\./.test(genPosText) && !/(^|[^a-z])v\./.test(genPosText));
   const rawBaseTerm = String(gen.base_term || "").trim();
-  /* 改名守衛：壞名字（「-」等）擋掉不寫、不記已檢查，下次補齊再試；
-     保留清單的字 AI 回單數也不改，算已檢查不用改。 */
-  let renameRejected = "";
-  if (rawBaseTerm && rawBaseTerm.toLowerCase() !== String(card.term || "").trim().toLowerCase()) {
-    if (!validRenameTerm(rawBaseTerm)) renameRejected = `AI 回傳的新名字「${rawBaseTerm}」不是正常英文，已擋下沒改`;
-    else if (KEEP_PLURAL_TERMS.has(String(card.term || "").trim().toLowerCase())) renameRejected = "keep";
-    /* 方向不對（反加 s／換詞性／改固定片語）：擋下不改，算已檢查不用改、不算失敗 */
-    else if (!renameDirectionOk(card.term, rawBaseTerm)) renameRejected = "keep";
-  }
   /* 形容詞卡不還原原形；但片語所有格改 one's 可以，
      只接受程式算出的 one's 版本，避免 AI 順手改掉形容詞形式 */
-  const baseTerm = renameRejected ? "" : (adjOnly
+  const baseTerm = adjOnly
     ? (possessivePhraseTerm(card.term)
         && rawBaseTerm.toLowerCase() === onesTerm(card.term).toLowerCase() ? rawBaseTerm : "")
-    : rawBaseTerm);
+    : rawBaseTerm;
   if ((needs.includes("term_base") || posMissing(card)) && (!adjOnly || baseTerm)) {
     if (!baseTerm || baseTerm.toLowerCase() === String(card.term || "").trim().toLowerCase()) {
       /* AI 判斷已是原形／形容詞／名詞：已檢查，不算失敗，之後不再重送 */
-      if (needs.includes("term_base") && renameRejected !== "keep" && !renameRejected) {
+      if (needs.includes("term_base")) {
         checkedTermBase = true;
         checkedReason = "AI 判斷不用改，已檢查";
-        patch.backfill_term_base_checked = `v5:${card.term || ""}`;
-      } else if (needs.includes("term_base") && renameRejected === "keep") {
-        checkedTermBase = true;
-        checkedReason = "保留原樣，已檢查";
-        patch.backfill_term_base_checked = `v5:${card.term || ""}`;
+        patch.backfill_term_base_checked = `v3:${card.term || ""}`;
       }
     } else {
       const dup = VocabStore.getCards().find((c) => Number(c.id) !== Number(card.id)
@@ -2540,7 +2467,7 @@ function mergeBackfill(card, gen) {
       if (!dup) {
         patch.term = baseTerm; patch._term_base = true;
         /* 改名後直接記已檢查，免得下次補齊因 term 變了又重送一次 */
-        patch.backfill_term_base_checked = `v5:${baseTerm}`;
+        patch.backfill_term_base_checked = `v3:${baseTerm}`;
       }
       else {
         /* 先還原原形；已有原形卡就自動合併，變化形卡移除 */
@@ -2548,11 +2475,11 @@ function mergeBackfill(card, gen) {
       }
     }
   }
-  if (adjOnly && !baseTerm && needs.includes("term_base") && !renameRejected) {
+  if (adjOnly && !baseTerm && needs.includes("term_base")) {
     /* 形容詞片語所有格是固定用法（或 AI 判斷不用改）：已檢查，不再重送 */
     checkedTermBase = true;
     checkedReason = "AI 判斷不用改，已檢查";
-    patch.backfill_term_base_checked = `v5:${card.term || ""}`;
+    patch.backfill_term_base_checked = `v3:${card.term || ""}`;
   }
   for (const f of ["phonetic", "collocations", "cloze_sentence"]) {
     if (needs.includes(f) && String(gen[f] || "").trim()) patch[f] = String(gen[f]).trim();
@@ -2616,14 +2543,14 @@ function mergeBackfill(card, gen) {
     }).join(" vs. ");
     if (changed && rebuilt) patch.confusable_words = rebuilt;
   }
-  return { patch, checkedTermBase, checkedReason, mergeDuplicate, renameRejected: renameRejected && renameRejected !== "keep" ? renameRejected : "" };
+  return { patch, checkedTermBase, checkedReason, mergeDuplicate };
 }
 
 const BACKFILL_FIELD_LABELS = {
   pos: "詞性", phonetic: "音標", meaning_zh: "中文意思",
   split_sentence: "原文／例句拆分", example_sentence: "例句",
   example_translation: "例句翻譯", collocations: "常用搭配詞",
-  cloze_sentence: "克漏字", confusable_examples: "易混淆例句", term_base: "原形／單數／所有格",
+  cloze_sentence: "克漏字", confusable_examples: "易混淆例句", term_base: "動詞原形／所有格",
 };
 const backfillFieldLabel = (f) => BACKFILL_FIELD_LABELS[f] || f;
 
@@ -2638,7 +2565,7 @@ function backfillRemainingReason(needs, gen, err) {
     } else if (f === "split_sentence") {
       reasons.push("程式無法拆分原文／例句格式");
     } else if (f === "term_base") {
-      reasons.push("AI 沒回傳正確原形／單數／所有格");
+      reasons.push("AI 沒回傳正確原形／所有格");
     } else if (f === "meaning_zh" && isBadMeaningZh(gen?.meaning_zh)) {
       reasons.push("AI 回傳的中文意思異常，已擋下");
     } else if (f === "pos" && isBadPos(gen?.pos)) {
@@ -2667,27 +2594,10 @@ function backfillInput(card, needs) {
 }
 
 function backfillPrompt(input, mustFill) {
-  return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\nneeds 裡每個欄位都必須填內容，不可回空字串（term_base 若已是原形、單數、形容詞、保留清單的字、或所有格是固定用法，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」，不要加「例句：」前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形也回空字串。名詞是明顯複數時回單數寫進 base_term（students→student、boxes→box、cities→city、children→child、feet→foot，片語裡的名詞也一樣）；但 news、mathematics、scissors、pants、clothes、species、series、means、glasses（眼鏡）、arms（武器）、customs（海關）、savings（存款）、contents（目錄）、surroundings、belongings、congratulations 和固定片語 make friends、take turns、in terms of、thanks to 保留原樣回空字串，專有名詞不動，拿不準一律回空字串不要改。片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's 寫進 base_term（do his best→do one's best；took his time→take one's time，動詞同時還原原形）；但所有格是固定用法、改成 one's 會不通的保留原所有格（只還原動詞原形時 base_term 保留原所有格，都不用改時回空字串）。term 已是原形或單數、但片語所有格要改 one's 時，base_term 回改好的 term，不要回空。base_term 只能往單數／原形／one's 方向改，不可反過來加 s、不可換詞性（possess 不可變 possession）、不可改固定片語的其他部分，拿不準回空字串。term 欄位一律原樣回輸入的 term，不要改。
+  return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\nneeds 裡每個欄位都必須填內容，不可回空字串（term_base 若已是原形、形容詞或名詞、或所有格是固定用法，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」，不要加「例句：」前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形或是名詞也回空字串。片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's 寫進 base_term（do his best→do one's best；took his time→take one's time，動詞同時還原原形）；但所有格是固定用法、改成 one's 會不通的保留原所有格（只還原動詞原形時 base_term 保留原所有格，都不用改時回空字串）。term 已是原形或名詞、但片語所有格要改 one's 時，base_term 回改好的 term，不要回空。term 欄位一律原樣回輸入的 term，不要改。
 請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
-}
-
-/* 補齊回傳對應：先用 term 完全相同對應，剩下的依順序對應。
-   AI 回傳 term 常被改成原形／單數而對不上輸入，順序對應避免整批失敗。 */
-function matchBackfillItems(batch, items) {
-  const used = new Set();
-  const out = new Array(batch.length).fill(null);
-  batch.forEach((card, idx) => {
-    const key = String(card.term || "").trim().toLowerCase();
-    const j = items.findIndex((it, k) => !used.has(k)
-      && String(it?.term || "").trim().toLowerCase() === key);
-    if (j >= 0) { used.add(j); out[idx] = items[j]; }
-  });
-  const rest = items.filter((_, k) => !used.has(k));
-  let r = 0;
-  batch.forEach((card, idx) => { if (!out[idx] && r < rest.length) out[idx] = rest[r++]; });
-  return out;
 }
 
 let backfillRunning = false;
@@ -2723,7 +2633,7 @@ async function runBackfill() {
     if (n.includes("confusable_examples")) scan.confusable++;
     if (n.some((f) => !["split_sentence", "term_base", "confusable_examples"].includes(f))) scan.missing++;
   }
-  const scanText = `掃描結果：缺內容 ${scan.missing} 張、要拆原文／例句 ${scan.split} 張、原形／單數／所有格檢查 ${scan.verb} 張、缺易混淆例句 ${scan.confusable} 張`;
+  const scanText = `掃描結果：缺內容 ${scan.missing} 張、要拆原文／例句 ${scan.split} 張、動詞原形／所有格檢查 ${scan.verb} 張、缺易混淆例句 ${scan.confusable} 張`;
   /* 原文／例句先由程式本機拆（0 次請求）；模擬拆完後還剩幾張要送 AI，
      用來算請求數、判斷要不要 API Key。拆完沒例句的卡會改成直接生成例句。 */
   const afterLocalSplit = (c) => {
@@ -2749,7 +2659,7 @@ async function runBackfill() {
   const progress = startAiProgress("backfillProgress", Math.max(15, batchCount * 12), [[0, "補齊舊卡中"]]);
   /* 每張卡的結果：filledFields 有補到的欄位、remaining 還缺的、reason 原因 */
   const results = new Map(targets.map((c) => [Number(c.id), {
-    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "", renamedNote: "", renameRejected: "",
+    card: c, filledFields: [], remaining: backfillNeeds(c), reason: "", checkedReason: "", mergedNote: "",
   }]));
   /* 先本機拆原文／例句，不送 AI；拆完的卡不再進 AI 批次 */
   for (const c of targets) {
@@ -2788,20 +2698,15 @@ async function runBackfill() {
       const realFields = (applied.fields || []).filter((f) => f !== "backfill_term_base_checked");
       r.filledFields.push(...realFields);
       if (merged.checkedTermBase) r.checkedReason = merged.checkedReason;
-      if (merged.renameRejected) r.renameRejected = merged.renameRejected;
-      if (realFields.includes("term") && merged.patch.term) {
-        r.renamedNote = `${fresh.term} → ${merged.patch.term}`;
-        if (!r.filledFields.includes("term_base")) r.filledFields.push("term_base");
-      }
       if (merged.mergeDuplicate) {
         const m = VocabStore.mergeDuplicateCards(
           [merged.mergeDuplicate.keepId, Number(card.id)],
           { keepId: merged.mergeDuplicate.keepId, baseTerm: merged.mergeDuplicate.baseTerm });
         if (m.merged) {
           /* 合併會清掉保留卡的檢查標記；保留卡 term 就是 AI 判斷好的形式，
-             直接記 v5 已檢查，按一次補齊就處理完、不必再按一次 */
+             直接記 v3 已檢查，按一次補齊就處理完、不必再按一次 */
           VocabStore.applyBackfill(merged.mergeDuplicate.keepId,
-            { backfill_term_base_checked: `v5:${merged.mergeDuplicate.baseTerm}` });
+            { backfill_term_base_checked: `v3:${merged.mergeDuplicate.baseTerm}` });
           r.mergedNote = `${merged.mergeDuplicate.fromTerm} 已改成 ${merged.mergeDuplicate.baseTerm}，並與原有卡合併`;
           r.filledFields.push("term_base");
           r.card = currentCard(merged.mergeDuplicate.keepId) || r.card;
@@ -2832,9 +2737,9 @@ async function runBackfill() {
       if (!items) {
         for (const card of batch) { applyGen(card, null, lastErr || new Error("AI 沒回傳內容")); doneCards++; }
       } else {
-        const matched = matchBackfillItems(batch, items);
+        const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
         batch.forEach((card, idx) => {
-          const gen = matched[idx];
+          const gen = byTerm.get(String(card.term || "").trim().toLowerCase()) || (items.length === batch.length ? items[idx] : null);
           applyGen(card, gen, gen ? null : new Error("AI 回傳對不上單字")); doneCards++;
         });
       }
@@ -2850,10 +2755,7 @@ async function runBackfill() {
     const mergedCards = all.filter((r) => r.mergedNote);
     const lines = [`補齊完成：完全補完 ${complete.length} 張、部分補齊 ${partial.length} 張、失敗 ${failed.length} 張。`];
     if (meaningCleaned) lines.push(`已清理 ${meaningCleaned} 張中文意思重複的詞性（本機清理，沒送 AI）。`);
-    const renamedCards = all.filter((r) => r.renamedNote);
-    if (renamedCards.length) lines.push(`改掉 ${renamedCards.length} 張：${renamedCards.map((r) => r.renamedNote).join("、")}。`);
     for (const r of mergedCards) lines.push(`${r.mergedNote}（紀錄、星星、原圖保留）。`);
-    for (const r of all.filter((x) => x.renameRejected)) lines.push(`• ${r.card.term}：${r.renameRejected}，再按一次補齊會重試。`);
     if (checked.length) lines.push(`已檢查不用改 ${checked.length} 張（${checked.map((r) => r.card.term).join("、")}），之後不會再重送。`);
     for (const r of [...partial, ...failed]) {
       lines.push(`• ${r.card.term}：還缺${r.remaining.map(backfillFieldLabel).join("、")}；原因：${r.reason || "AI 沒生成缺的欄位"}`);
@@ -3686,30 +3588,6 @@ const CHANGELOG = [
     items: [
       "中文意思開頭重複的詞性會拿掉：例如「v. 培養」只留「培養」，詞性看上方詞性欄就好。",
       "舊卡按「補齊舊卡」會在本機清理，不送 AI、不花額度，清完會告訴你清了幾張。",
-    ],
-    note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
-  },
-  {
-    version: 39,
-    date: "2026-12-31",
-    time: "12:08",
-    summary: "單字複數改單數，舊卡請按補齊舊卡。",
-    must: "請按一次「補齊舊卡」。",
-    items: [
-      "新卡的複數名詞會存單數：students 存 student、children 存 child；news、glasses（眼鏡）這種必要的保留，拿不準不改。",
-      "舊卡按「補齊舊卡」會檢查一次，改完列出改了哪些，跟已有單數卡重複會自動合併。檢查過的之後不再重送。",
-    ],
-    note: "注意：第一次按補齊舊卡請求會比較多。更新後請滑掉重開一次，再按「補齊舊卡」。",
-  },
-  {
-    version: 40,
-    date: "2026-12-31",
-    time: "15:28",
-    summary: "補齊改名加方向檢查，舊卡請再按補齊。",
-    must: "請再按一次「補齊舊卡」。",
-    items: [
-      "上一版補齊有幾張改錯方向（單數被加 s、換詞性），這版程式會擋下這種改名，只准複數改單數、動詞改原形、所有格改 one's。",
-      "再按一次「補齊舊卡」，被加 s 的會自動改回單數；改完一樣列出改了哪些。檢查過的之後不再重送。",
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
