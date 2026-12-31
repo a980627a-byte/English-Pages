@@ -1608,10 +1608,9 @@ async function runSupplementGeneration() {
         if (!Array.isArray(items) || !items.length) items = null;
       } catch (e) { reason = friendlyGeminiError(e); }
       if (items) {
-        const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
+        const matched = matchBackfillItems(batch, items);
         batch.forEach((card, idx) => {
-          const gen = byTerm.get(String(card.term || "").trim().toLowerCase())
-            || (items.length === batch.length ? items[idx] : null);
+          const gen = matched[idx];
           if (!gen) return;
           if (backfillNeeds(card).includes("meaning_zh")
             && String(gen.meaning_zh || "").trim() && isBadMeaningZh(gen.meaning_zh, card)) {
@@ -2342,12 +2341,57 @@ function localSplitPatch(card) {
    辨識／生成／手動新增／補齊舊卡共用同一段規則文字。 */
 const PLURAL_TERM_RULE = "複數名詞還原單數：students→student、boxes→box、cities→city、children→child、feet→foot，片語裡的名詞也一樣。但以下保留原樣不要改：news、mathematics、scissors、pants、clothes、species、series、means、glasses（眼鏡）、arms（武器）、customs（海關）、savings（存款）、contents（目錄）、surroundings、belongings、congratulations，以及固定片語 make friends、take turns、in terms of、thanks to；專有名詞不動。拿不準是不是複數、或改了意思會變的，一律保留原樣。";
 /* 程式守衛：這些字 AI 就算回單數也不准改名（意思會變／本來就長這樣） */
-const KEEP_PLURAL_TERMS = new Set(["news","mathematics","scissors","pants","clothes","species","series","means","glasses","arms","customs","savings","contents","surroundings","belongings","congratulations","bus","class","analysis","basis","crisis","status","campus","make friends","take turns","in terms of","thanks to"]);
+const KEEP_PLURAL_TERMS = new Set(["news","mathematics","scissors","pants","clothes","species","series","means","glasses","arms","customs","savings","contents","surroundings","belongings","congratulations","bus","class","analysis","basis","crisis","status","campus","make friends","take turns","in terms of","thanks to","the wheels come off","rub shoulders","rub shoulders with","make a name for oneself","shake hands","join hands"]);
 /* 改名守衛：新名字必須是正常英文單字／片語（字母、空格、連字號、撇號、片語省略號），
    「-」這種壞名字擋掉、原卡不動。 */
 function validRenameTerm(t) {
   const v = String(t || "").trim();
-  return /^[A-Za-z][A-Za-z'\u2019-]*([ ]+([A-Za-z][A-Za-z'\u2019-]*|\.\.\.|\u2026))*$/.test(v);
+  /* 片語省略號可黏著（put...away、put one's...out）也可獨立（take ... into account） */
+  return /^[A-Za-z][A-Za-z'\u2019-]*(\.\.\.[A-Za-z][A-Za-z'\u2019-]*)*([ ]+([A-Za-z][A-Za-z'\u2019-]*(\.\.\.[A-Za-z][A-Za-z'\u2019-]*)*|\.\.\.|\u2026))*$/.test(v);
+}
+/* 改名方向守衛（v40）：AI 提的新名字逐 token 檢查，只准三種改法——
+   複數名詞→單數、動詞變化形→原形、所有格→one's（可同時發生）。
+   反方向加 s（captive→captives）、換詞性（possess→possession、
+   eagerly→eager）、改固定片語其他部分，一律擋下算已檢查不用改。 */
+const IRREGULAR_PLURAL_SINGULAR = { children:"child", feet:"foot", men:"man", women:"woman", teeth:"tooth", geese:"goose", mice:"mouse", criteria:"criterion", phenomena:"phenomenon" };
+const IRREGULAR_PAST_BASE_EXTRA = { underwent:"undergo", undergone:"undergo", overcame:"overcome", arose:"arise", arisen:"arise", bore:"bear", borne:"bear", tore:"tear", torn:"tear", swore:"swear", sworn:"swear", froze:"freeze", frozen:"freeze", stole:"steal", stolen:"steal", woke:"wake", woken:"wake", hid:"hide", hidden:"hide", bit:"bite", bitten:"bite", blew:"blow", blown:"blow", drew:"draw", drawn:"draw", flew:"fly", flown:"fly", shook:"shake", shaken:"shake", sank:"sink", sunk:"sink", struck:"strike", led:"lead", fed:"feed", bred:"breed", fled:"flee", shot:"shoot", sought:"seek", fought:"fight", taught:"teach" };
+function renameTokens(t) {
+  return String(t || "").trim().toLowerCase().replace(/\u2019/g, "'")
+    .replace(/\.\.\.|\u2026/g, " ").split(/\s+/).filter(Boolean);
+}
+function singularCandidates(w) {
+  const out = new Set();
+  if (IRREGULAR_PLURAL_SINGULAR[w]) out.add(IRREGULAR_PLURAL_SINGULAR[w]);
+  if (/ies$/.test(w) && w.length > 4) out.add(w.slice(0, -3) + "y");
+  if (/ves$/.test(w)) { out.add(w.slice(0, -3) + "f"); out.add(w.slice(0, -3) + "fe"); }
+  if (/(ses|xes|zes|ches|shes)$/.test(w)) out.add(w.slice(0, -2));
+  if (/oes$/.test(w)) out.add(w.slice(0, -2));
+  if (/s$/.test(w) && !/(ss|us|is)$/.test(w) && w.length > 3) out.add(w.slice(0, -1));
+  return out;
+}
+function renameTokenOk(oldW, newW) {
+  if (oldW === newW) return true;
+  if (/^(my|your|his|her|its|our|their)$/.test(oldW) && newW === "one's") return true;
+  if (singularCandidates(oldW).has(newW)) return true;
+  /* 動詞變化形→原形：不規則表，或 -ed/-ing/-ies/-es/-s 規則還原結果 */
+  if ((IRREGULAR_VERB_BASE[oldW] || IRREGULAR_PAST_BASE_EXTRA[oldW]) === newW) return true;
+  if (/(ed|ing|ies|ses|xes|zes|ches|shes)$/.test(oldW) && verbWordBase(oldW) === newW) return true;
+  return false;
+}
+function renameDirectionOk(oldTerm, newTerm) {
+  const a = renameTokens(oldTerm), b = renameTokens(newTerm);
+  if (!a.length || !b.length) return false;
+  /* 省略號片語補 one's：put...out → put one's...out，只准插入 one's */
+  if (b.length === a.length + 1 && /\.\.\.|\u2026/.test(String(oldTerm))) {
+    const at = b.indexOf("one's");
+    if (at >= 0 && b.filter((_, i) => i !== at).every((w, i) => renameTokenOk(a[i], w))) return true;
+  }
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!renameTokenOk(a[i], b[i])) return false;
+  }
+  /* token 全同但省略號寫法不同（put away → put...away）也算合法正規化 */
+  return true;
 }
 
 const possessivePhraseTerm = (term) => {
@@ -2381,11 +2425,13 @@ function backfillNeeds(card) {
      固定用法保留；非動詞片語也查），標記版號 v2→v3 讓舊卡重新檢查一次，
      檢查完記 v3，之後不再重送。
      v39 起同一檢查加名詞複數還原單數（只改明顯複數，意思會變的保留），
-     名詞／片語卡也查，標記版號 v3→v4 讓舊卡再重新檢查一次。 */
+     名詞／片語卡也查，標記版號 v3→v4 讓舊卡再重新檢查一次。
+     v40 起改名加方向守衛（反加 s／換詞性擋下），標記版號 v4→v5
+     讓 v39 改錯方向的卡（captives 等）再檢查一次自動改回單數。 */
   /* 壞 pos 當缺詞性看，不拿塞欄位的內容判斷動詞 */
   const posText = goodPos(card.pos || "", card).toLowerCase();
   if ((!posText || /(^|[^a-z])(v|n|phr)\./.test(posText) || possessivePhraseTerm(card.term))
-      && String(card.backfill_term_base_checked || "") !== `v4:${card.term || ""}`) needs.push("term_base");
+      && String(card.backfill_term_base_checked || "") !== `v5:${card.term || ""}`) needs.push("term_base");
   return needs;
 }
 
@@ -2467,6 +2513,8 @@ function mergeBackfill(card, gen) {
   if (rawBaseTerm && rawBaseTerm.toLowerCase() !== String(card.term || "").trim().toLowerCase()) {
     if (!validRenameTerm(rawBaseTerm)) renameRejected = `AI 回傳的新名字「${rawBaseTerm}」不是正常英文，已擋下沒改`;
     else if (KEEP_PLURAL_TERMS.has(String(card.term || "").trim().toLowerCase())) renameRejected = "keep";
+    /* 方向不對（反加 s／換詞性／改固定片語）：擋下不改，算已檢查不用改、不算失敗 */
+    else if (!renameDirectionOk(card.term, rawBaseTerm)) renameRejected = "keep";
   }
   /* 形容詞卡不還原原形；但片語所有格改 one's 可以，
      只接受程式算出的 one's 版本，避免 AI 順手改掉形容詞形式 */
@@ -2480,11 +2528,11 @@ function mergeBackfill(card, gen) {
       if (needs.includes("term_base") && renameRejected !== "keep" && !renameRejected) {
         checkedTermBase = true;
         checkedReason = "AI 判斷不用改，已檢查";
-        patch.backfill_term_base_checked = `v4:${card.term || ""}`;
+        patch.backfill_term_base_checked = `v5:${card.term || ""}`;
       } else if (needs.includes("term_base") && renameRejected === "keep") {
         checkedTermBase = true;
         checkedReason = "保留原樣，已檢查";
-        patch.backfill_term_base_checked = `v4:${card.term || ""}`;
+        patch.backfill_term_base_checked = `v5:${card.term || ""}`;
       }
     } else {
       const dup = VocabStore.getCards().find((c) => Number(c.id) !== Number(card.id)
@@ -2492,7 +2540,7 @@ function mergeBackfill(card, gen) {
       if (!dup) {
         patch.term = baseTerm; patch._term_base = true;
         /* 改名後直接記已檢查，免得下次補齊因 term 變了又重送一次 */
-        patch.backfill_term_base_checked = `v4:${baseTerm}`;
+        patch.backfill_term_base_checked = `v5:${baseTerm}`;
       }
       else {
         /* 先還原原形；已有原形卡就自動合併，變化形卡移除 */
@@ -2504,7 +2552,7 @@ function mergeBackfill(card, gen) {
     /* 形容詞片語所有格是固定用法（或 AI 判斷不用改）：已檢查，不再重送 */
     checkedTermBase = true;
     checkedReason = "AI 判斷不用改，已檢查";
-    patch.backfill_term_base_checked = `v4:${card.term || ""}`;
+    patch.backfill_term_base_checked = `v5:${card.term || ""}`;
   }
   for (const f of ["phonetic", "collocations", "cloze_sentence"]) {
     if (needs.includes(f) && String(gen[f] || "").trim()) patch[f] = String(gen[f]).trim();
@@ -2620,9 +2668,26 @@ function backfillInput(card, needs) {
 
 function backfillPrompt(input, mustFill) {
   return `你是學測英文單字卡補齊助手。輸入每張卡的 needs 是缺的欄位，只生成 needs 裡有的欄位，其他欄位回空字串。${mustFill ? "\nneeds 裡每個欄位都必須填內容，不可回空字串（term_base 若已是原形、單數、形容詞、保留清單的字、或所有格是固定用法，base_term 可空）。confusable_examples 必須依 confusable_missing_example 的順序，每個字都給一句例句。" : ""}
-規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」，不要加「例句：」前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形也回空字串。名詞是明顯複數時回單數寫進 base_term（students→student、boxes→box、cities→city、children→child、feet→foot，片語裡的名詞也一樣）；但 news、mathematics、scissors、pants、clothes、species、series、means、glasses（眼鏡）、arms（武器）、customs（海關）、savings（存款）、contents（目錄）、surroundings、belongings、congratulations 和固定片語 make friends、take turns、in terms of、thanks to 保留原樣回空字串，專有名詞不動，拿不準一律回空字串不要改。片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's 寫進 base_term（do his best→do one's best；took his time→take one's time，動詞同時還原原形）；但所有格是固定用法、改成 one's 會不通的保留原所有格（只還原動詞原形時 base_term 保留原所有格，都不用改時回空字串）。term 已是原形或單數、但片語所有格要改 one's 時，base_term 回改好的 term，不要回空。term 欄位一律原樣回輸入的 term，不要改。
+規則：pos 詞性如 v./n./adj.；phonetic 音標 /.../；meaning_zh 繁體中文意思；example_sentence 一句學測程度例句，格式「英文例句（中文翻譯）」，不要加「例句：」前綴；example_translation 只回輸入例句的中文翻譯（不加括號）；collocations 1-3 組「英文搭配詞 中文」；cloze_sentence 把補充例句（輸入的或你生成的）目標字換成 _____ 並附完整中文翻譯；confusable_examples 對 confusable_missing_example 每個字給一句補充例句，example 只放「英文例句（中文翻譯）」，不要自己組易混淆欄位格式，格式由程式組裝；term_base（或 pos 缺失）時先看 original_sentence（沒有原文才看 context_sentence／example_sentence）裡 term 的實際用法判斷詞性，不要只看 pos 欄位：-ed／-ing 在原文裡當形容詞用（修飾名詞、放在 be 動詞或連綴動詞後表狀態，如 interested、interesting、toning 用作修飾）就保留原樣，base_term 回空字串；只有當動詞或片語動詞的變化形用（過去式/過去分詞/現在分詞/第三人稱單數）才回正確原形（如 assigned→assign、eliminates→eliminate、took off→take off）；term 已是原形也回空字串。名詞是明顯複數時回單數寫進 base_term（students→student、boxes→box、cities→city、children→child、feet→foot，片語裡的名詞也一樣）；但 news、mathematics、scissors、pants、clothes、species、series、means、glasses（眼鏡）、arms（武器）、customs（海關）、savings（存款）、contents（目錄）、surroundings、belongings、congratulations 和固定片語 make friends、take turns、in terms of、thanks to 保留原樣回空字串，專有名詞不動，拿不準一律回空字串不要改。片語裡的所有格 my/your/his/her/its/our/their 一律改成 one's 寫進 base_term（do his best→do one's best；took his time→take one's time，動詞同時還原原形）；但所有格是固定用法、改成 one's 會不通的保留原所有格（只還原動詞原形時 base_term 保留原所有格，都不用改時回空字串）。term 已是原形或單數、但片語所有格要改 one's 時，base_term 回改好的 term，不要回空。base_term 只能往單數／原形／one's 方向改，不可反過來加 s、不可換詞性（possess 不可變 possession）、不可改固定片語的其他部分，拿不準回空字串。term 欄位一律原樣回輸入的 term，不要改。
 請只回傳純 JSON：{"items":[{"term":"","base_term":"","pos":"","phonetic":"","meaning_zh":"","original_sentence":"","example_sentence":"","example_translation":"","collocations":"","cloze_sentence":"","confusable_examples":[{"term":"","example":""}]}]}
 輸入：${JSON.stringify(input)}`;
+}
+
+/* 補齊回傳對應：先用 term 完全相同對應，剩下的依順序對應。
+   AI 回傳 term 常被改成原形／單數而對不上輸入，順序對應避免整批失敗。 */
+function matchBackfillItems(batch, items) {
+  const used = new Set();
+  const out = new Array(batch.length).fill(null);
+  batch.forEach((card, idx) => {
+    const key = String(card.term || "").trim().toLowerCase();
+    const j = items.findIndex((it, k) => !used.has(k)
+      && String(it?.term || "").trim().toLowerCase() === key);
+    if (j >= 0) { used.add(j); out[idx] = items[j]; }
+  });
+  const rest = items.filter((_, k) => !used.has(k));
+  let r = 0;
+  batch.forEach((card, idx) => { if (!out[idx] && r < rest.length) out[idx] = rest[r++]; });
+  return out;
 }
 
 let backfillRunning = false;
@@ -2734,9 +2799,9 @@ async function runBackfill() {
           { keepId: merged.mergeDuplicate.keepId, baseTerm: merged.mergeDuplicate.baseTerm });
         if (m.merged) {
           /* 合併會清掉保留卡的檢查標記；保留卡 term 就是 AI 判斷好的形式，
-             直接記 v4 已檢查，按一次補齊就處理完、不必再按一次 */
+             直接記 v5 已檢查，按一次補齊就處理完、不必再按一次 */
           VocabStore.applyBackfill(merged.mergeDuplicate.keepId,
-            { backfill_term_base_checked: `v4:${merged.mergeDuplicate.baseTerm}` });
+            { backfill_term_base_checked: `v5:${merged.mergeDuplicate.baseTerm}` });
           r.mergedNote = `${merged.mergeDuplicate.fromTerm} 已改成 ${merged.mergeDuplicate.baseTerm}，並與原有卡合併`;
           r.filledFields.push("term_base");
           r.card = currentCard(merged.mergeDuplicate.keepId) || r.card;
@@ -2767,9 +2832,9 @@ async function runBackfill() {
       if (!items) {
         for (const card of batch) { applyGen(card, null, lastErr || new Error("AI 沒回傳內容")); doneCards++; }
       } else {
-        const byTerm = new Map(items.map((it) => [String(it.term || "").trim().toLowerCase(), it]));
+        const matched = matchBackfillItems(batch, items);
         batch.forEach((card, idx) => {
-          const gen = byTerm.get(String(card.term || "").trim().toLowerCase()) || (items.length === batch.length ? items[idx] : null);
+          const gen = matched[idx];
           applyGen(card, gen, gen ? null : new Error("AI 回傳對不上單字")); doneCards++;
         });
       }
@@ -3635,6 +3700,18 @@ const CHANGELOG = [
       "舊卡按「補齊舊卡」會檢查一次，改完列出改了哪些，跟已有單數卡重複會自動合併。檢查過的之後不再重送。",
     ],
     note: "注意：第一次按補齊舊卡請求會比較多。更新後請滑掉重開一次，再按「補齊舊卡」。",
+  },
+  {
+    version: 40,
+    date: "2026-12-31",
+    time: "15:27",
+    summary: "補齊改名加方向檢查，舊卡請再按補齊。",
+    must: "請再按一次「補齊舊卡」。",
+    items: [
+      "上一版補齊有幾張改錯方向（單數被加 s、換詞性），這版程式會擋下這種改名，只准複數改單數、動詞改原形、所有格改 one's。",
+      "再按一次「補齊舊卡」，被加 s 的會自動改回單數；改完一樣列出改了哪些。檢查過的之後不再重送。",
+    ],
+    note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
 ];
 
