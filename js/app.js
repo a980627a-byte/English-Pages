@@ -3627,7 +3627,7 @@ const CHANGELOG = [
   {
     version: 39,
     date: "2026-12-31",
-    time: "12:07",
+    time: "12:08",
     summary: "單字複數改單數，舊卡請按補齊舊卡。",
     must: "請按一次「補齊舊卡」。",
     items: [
