@@ -3704,7 +3704,7 @@ const CHANGELOG = [
   {
     version: 40,
     date: "2026-12-31",
-    time: "15:27",
+    time: "15:28",
     summary: "補齊改名加方向檢查，舊卡請再按補齊。",
     must: "請再按一次「補齊舊卡」。",
     items: [
