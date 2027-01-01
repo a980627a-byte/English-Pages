@@ -786,6 +786,14 @@ window.addEventListener("pagehide", syncActiveDeck);
 document.addEventListener("visibilitychange", () => { if (document.hidden) syncActiveDeck(); });
 document.addEventListener("DOMContentLoaded", async () => {
   VocabStore.init("guest");
+  const autoReadToggle = $("autoReadToggle");
+  if (autoReadToggle) {
+    autoReadToggle.checked = localStorage.getItem("gsat_auto_read_aloud") !== "0";
+    autoReadToggle.addEventListener("change", () => {
+      localStorage.setItem("gsat_auto_read_aloud", autoReadToggle.checked ? "1" : "0");
+    });
+  }
+
   $("reviewSourceFilter").addEventListener("change", loadReviewCards);
   $("starredEntryBtn").addEventListener("click", () => {
     const sel = $("reviewSourceFilter");

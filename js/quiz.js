@@ -434,6 +434,14 @@ function bindSeg(id, key, parse) {
 
 document.addEventListener("DOMContentLoaded", () => {
   VocabStore.init("guest");
+  const autoReadToggle = $("autoReadToggle");
+  if (autoReadToggle) {
+    autoReadToggle.checked = localStorage.getItem("gsat_auto_read_aloud") !== "0";
+    autoReadToggle.addEventListener("change", () => {
+      localStorage.setItem("gsat_auto_read_aloud", autoReadToggle.checked ? "1" : "0");
+    });
+  }
+
   $("quizTabSeg")?.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => setQuizTab(btn.dataset.tab));
   });
