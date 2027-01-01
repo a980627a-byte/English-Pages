@@ -423,6 +423,14 @@ function pickOption(k) {
   }
   saveQuizProgress(); renderQuizStats();
   renderQuiz();
+  /* 下一題固定在底部時，若蓋住最後一個選項，自動往上捲一點讓開（不用手滑） */
+  requestAnimationFrame(() => {
+    const next = $("quizNextBtn");
+    const opts = document.querySelectorAll(".quiz-option");
+    if (!next || !opts.length) return;
+    const overlap = opts[opts.length - 1].getBoundingClientRect().bottom - next.getBoundingClientRect().top;
+    if (overlap > 0) window.scrollBy({ top: overlap + 8, behavior: "smooth" });
+  });
 }
 
 function bindSeg(id, key, parse) {

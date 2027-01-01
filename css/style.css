@@ -862,7 +862,12 @@ select {
 .quiz-option { display: block; width: 100%; text-align: left; padding: 13px 14px; margin: 8px 0; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 1rem; cursor: pointer; }
 .quiz-option.right { border-color: #22c55e; background: rgba(34, 197, 94, 0.14); }
 .quiz-option.wrong { border-color: #ef4444; background: rgba(239, 68, 68, 0.14); }
-.quiz-next { width: 100%; margin-top: 12px; }
+".quiz-next { width: 100%; margin-top: 12px; }
+@media (max-width: 860px) {
+  /* 答完題「下一題／看結果」固定在底部導覽上方，不用往下滑 */
+  .quiz-next { position: sticky; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 30; box-shadow: 0 4px 14px rgba(0,0,0,0.18); }
+  .quiz-result-actions { position: sticky; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: 30; background: var(--surface); padding: 8px 0; }
+}
 .quiz-result { max-width: 700px; margin: 0 auto; text-align: center; }
 .quiz-result-label { color: var(--ink-muted); font-size: 0.9rem; }
 .quiz-score { font-size: 2.2rem; font-weight: 700; margin: 8px 0; }

@@ -3602,6 +3602,16 @@ const CHANGELOG = [
     ],
     note: "注意：更新後請滑掉重開一次。",
   },
+  {
+    version: 40,
+    date: "2027-01-01",
+    time: "18:17",
+    summary: "測驗下一題固定在底部，答完不用滑。",
+    items: [
+      "測驗答完題，「下一題」固定在畫面底部，答完直接按，不用往下滑。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
 ];
 
 function initUpdateReminder() {
