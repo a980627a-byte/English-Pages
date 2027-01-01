@@ -525,6 +525,7 @@ let swipeSuppressClickUntil = 0;
 let lastAutoSpokenSwipeKey = "";
 let lastCountedSwipeKey = "";
 function maybeAutoSpeakSwipeCard(card) {
+  if (localStorage.getItem("gsat_auto_read_aloud") === "0") return;
   if (!card || !card.term) return;
   const key = `${state.currentIndex}:${card.id ?? ""}:${card.term}`;
   if (key === lastAutoSpokenSwipeKey) return;

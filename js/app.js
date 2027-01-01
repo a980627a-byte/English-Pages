@@ -3591,6 +3591,17 @@ const CHANGELOG = [
     ],
     note: "注意：更新後請滑掉重開一次，再按「補齊舊卡」。",
   },
+  {
+    version: 39,
+    feature: true,
+    date: "2027-01-01",
+    time: "17:25",
+    summary: "新增朗讀自動播放開關。",
+    items: [
+      "首頁上方「朗讀自動播放」可關：關掉後刷單字、測驗出題不會自動唸，點喇叭還是可以聽。",
+    ],
+    note: "注意：更新後請滑掉重開一次。",
+  },
 ];
 
 function initUpdateReminder() {
@@ -3699,6 +3710,16 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 });
+
+// 朗讀自動播放開關（預設開；關掉只停自動朗讀，手動喇叭照常）
+(function initAutoReadToggle() {
+  const toggle = document.getElementById("autoReadToggle");
+  if (!toggle) return;
+  toggle.checked = localStorage.getItem("gsat_auto_read_aloud") !== "0";
+  toggle.addEventListener("change", () => {
+    localStorage.setItem("gsat_auto_read_aloud", toggle.checked ? "1" : "0");
+  });
+})();
 
 // Spotify 自動續播 UI
 (function initSpotifyUi() {

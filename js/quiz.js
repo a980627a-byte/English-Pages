@@ -386,7 +386,7 @@ function renderQuiz() {
       }
     </div>`;
 
-  if (dir === "en2zh" && quiz.picked === null && quiz.autoPlayedIndex !== quiz.index) {
+  if (dir === "en2zh" && quiz.picked === null && quiz.autoPlayedIndex !== quiz.index && localStorage.getItem("gsat_auto_read_aloud") !== "0") {
     quiz.autoPlayedIndex = quiz.index;
     speakEnglish(card.term);
   }
