@@ -138,7 +138,12 @@ function markRoundTested(cardId) {
 function renderQuizStats() {
   const el = $("quizStats"); if (!el) return;
   const st = VocabStore.getQuizStats();
-  el.innerHTML = `<strong>今天已測 ${st.today_total} 題</strong>（對 ${st.today_correct}・錯 ${st.today_wrong}）　累積 ${st.total} 題（對 ${st.correct}・錯 ${st.wrong}）`;
+  const autoReadOn = localStorage.getItem("gsat_auto_read_aloud") !== "0";
+  el.innerHTML = `<strong>今天已測 ${st.today_total} 題</strong>（對 ${st.today_correct}・錯 ${st.today_wrong}）　累積 ${st.total} 題（對 ${st.correct}・錯 ${st.wrong}）<label style="display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:0.92rem;white-space:nowrap;cursor:pointer;"><input id="autoReadToggle" type="checkbox"${autoReadOn ? " checked" : ""} /> 朗讀自動播放</label>`;
+  const autoReadToggle = $("autoReadToggle");
+  if (autoReadToggle) autoReadToggle.addEventListener("change", () => {
+    localStorage.setItem("gsat_auto_read_aloud", autoReadToggle.checked ? "1" : "0");
+  });
   renderQuizWrongPanel();
 }
 function renderQuizWrongPanel() {
